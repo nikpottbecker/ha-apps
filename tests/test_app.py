@@ -140,6 +140,13 @@ def test_sso_token_abgelaufen(tmp_path):
     assert f.logins == 0
 
 
+def test_sso_link_aus_browser_fehlermeldung():
+    link = sso("good")
+    assert client.parse_token(f"Failed to launch '{link}' because the scheme does not have a registered handler.") == "good"
+    assert client.parse_token("  " + link.rstrip("=") + "%3D" * (len(link) - len(link.rstrip("="))) + "\n") == "good"
+    assert client.parse_token("0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef"
+
+
 def test_sso_link(tmp_path):
     f = Fake()
     use(f, tmp_path, benutzername="", passwort="", token=sso("good"))

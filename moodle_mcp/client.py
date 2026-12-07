@@ -77,8 +77,8 @@ def plain(text):
 def parse_token(value):
     """Nimmt einen Token oder den ganzen Link moodlemobile://token=... an."""
     value = (value or "").strip()
-    if "token=" in value:
-        value = unquote(value.split("token=", 1)[1])
+    if "token=" in value:  # auch mitkopierter Text drumherum, z. B. aus der Fehlermeldung des Browsers
+        value = unquote(re.search(r"token=([A-Za-z0-9+/=%_-]*)", value)[1])
         try:
             parts = base64.b64decode(value + "=" * (-len(value) % 4)).decode().split(":::")
             value = parts[1]
