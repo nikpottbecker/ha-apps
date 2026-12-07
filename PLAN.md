@@ -43,7 +43,13 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 
 - Lokale Tests laufen in einer Python-venv mit den fest versionierten Paketen plus Tesseract/Poppler/antiword vom Host. Den echten Image-Build prüft GitHub Actions.
 
+- Versionen: Python-Pakete exakt fest (requirements.txt, auch Abhängigkeiten). Basis-Image fest auf python:3.13-slim-bookworm. Debian-Pakete (poppler, tesseract, antiword) bewusst ohne Versionsnummer: Debian entfernt alte Versionen bei Sicherheitsupdates, feste Nummern würden den Build nach Wochen brechen.
+- Große Excel-Dateien werden zeilenweise gelesen und nur so weit, wie der angefragte Teil reicht (400.000 Zeilen: vorher 11 s und über 1 GB RAM, jetzt unter 0,1 s). Große Word-Dateien (100 MB XML) brauchen ca. 2 s, bleiben wie sie sind.
+
 ## Blockiert / Hinweise
+
+- GitHub Actions sind auf @v4 statt auf Commit-SHA festgelegt: andere Repos (actions/checkout) darf ich in dieser Sitzung nicht abfragen, um die SHAs nachzuschlagen.
+- Moodle 5.1 ist nicht als fertiges Test-Image verfügbar (bitnamilegacy endet bei 5.0). 5.1 ändert vor allem die Ordnerstruktur auf dem Server, nicht die Webservice-Schnittstelle.
 
 - Docker-Build hier in der Sitzung: `deb.debian.org` ist im Netzwerk dieser Sitzung gesperrt (403 vom Proxy). Nicht umgangen. Build wird nur in GitHub Actions geprüft.
 - Docker Hub antwortet hier zeitweise mit 429 (Rate-Limit).
