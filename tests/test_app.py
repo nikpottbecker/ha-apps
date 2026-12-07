@@ -336,3 +336,11 @@ def test_unerwartete_antwort_ohne_interna(tmp_path):
     with pytest.raises(Exception) as e:
         go(tools["moodle_aufgaben"].run({}))
     assert "unerwartet" in str(e.value) and "KeyError" not in str(e.value)
+
+
+def test_bild_ohne_text_sagt_das():
+    import io
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("L", (800, 600), 255).save(b, "PNG")
+    assert "Kein Text erkannt" in reader.read_file("leer.png", b.getvalue())[0]

@@ -56,6 +56,12 @@ def ocr(path, deadline):
     return run("tesseract", str(path), "-", "-l", "deu+eng+spa", "--psm", "1", deadline=deadline).strip()
 
 
+def scanned(text):
+    if not text.strip():
+        return "(Kein Text erkannt. Vermutlich ein Bild, eine Zeichnung oder ein Diagramm: bitte in Moodle ansehen.)"
+    return "(per Texterkennung)\n" + text
+
+
 def image(raw, deadline):
     """Dreht Handyfotos richtig herum, verkleinert sie und liest den Text."""
     try:
@@ -107,7 +113,7 @@ def pdf(raw, start, deadline):
                 try:
                     run("pdftoppm", "-scale-to", "2000", "-gray", "-png", "-singlefile", "-f", str(n), "-l", str(n), p, t + "/s",
                         deadline=deadline, cap=8)
-                    text = "(per Texterkennung)\n" + (ocr(t + "/s.png", deadline) or text)
+                    text = scanned(ocr(t + "/s.png", deadline) or text)
                 except OutOfTime:
                     if out:
                         break
@@ -274,7 +280,7 @@ def read_file(name, raw, start=1, deadline=None):
     elif ext in ("xls", "ppt", "pps"):
         raise MoodleError(f"Das alte Format .{ext} kann ich nicht lesen. Bitte in Moodle öffnen.")
     elif ext in IMAGES:
-        text = "(per Texterkennung)\n" + image(raw, deadline)
+        text = scanned(image(raw, deadline))
     elif ext in ("html", "htm"):
         text = plain(decode(raw))
     elif ext in ("txt", "csv", "md", "text"):
