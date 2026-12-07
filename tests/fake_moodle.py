@@ -157,7 +157,9 @@ class Fake:
                     {"type": "file", "filename": "index.html", "filepath": "/1/", "content": "Die Zelle", "timemodified": NOW,
                      "fileurl": f"{self.url}/webservice/pluginfile.php/46/mod_book/chapter/1/index.html"}]},
                 {"name": "Fachbegriffe", "modname": "glossary", "instance": 1},
-                {"name": "Heft mitbringen!", "modname": "label", "description": "<p>Heft mitbringen!</p>"}]}],
+                {"name": "Heft mitbringen!", "modname": "label", "description": "<p>Heft mitbringen!</p>"},
+                {"name": "Klausur", "modname": "quiz", "uservisible": False, "availabilityinfo": "<p>Ab 10.12. verfügbar</p>"}]},
+                {"name": "Woche 2", "section": 2, "modules": [{"name": f"Blatt {i}", "modname": "resource"} for i in range(45)]}],
             "mod_glossary_get_glossaries_by_courses": {"glossaries": [{"id": 1, "course": 1, "coursemodule": 8, "name": "Fachbegriffe"}]},
             "mod_glossary_get_entries_by_letter": {"count": 2, "entries": [
                 {"concept": "Diffusion", "definition": "<p>Ausbreitung von Teilchen.</p>"}, {"concept": "Osmose", "definition": "<p>Durch eine Membran.</p>"}]},

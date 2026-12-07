@@ -12,6 +12,7 @@ import subprocess
 import time
 import zipfile
 from pathlib import Path
+from typing import Annotated
 from xml.etree.ElementTree import ParseError
 
 import httpx
@@ -19,6 +20,7 @@ import uvicorn
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from client import Moodle, MoodleError, plain, private_write, when
 from reader import OutOfTime, read_file
@@ -52,6 +54,10 @@ def clean(d):
     return {k: v for k, v in d.items() if v not in (None, "", [], {})}
 
 
+Tage = Annotated[int, Field(description="Wie viele Tage zurück")]
+KursId = Annotated[int, Field(description="kurs_id aus moodle_kurse")]
+
+
 def days(n, hi=365):
     return max(0, min(int(n), hi)) * 86400
 
@@ -64,6 +70,12 @@ def files_of(items):
         elif f.get("type") == "url" and str(f.get("fileurl")).startswith(("https://", "http://")):
             out.append({"name": f.get("filename"), "link": f["fileurl"]})
     return out
+
+
+TYPES = {"resource": "Datei", "folder": "Verzeichnis", "page": "Seite", "book": "Buch", "url": "Link", "label": "Textfeld",
+         "assign": "Aufgabe", "quiz": "Test", "forum": "Forum", "glossary": "Glossar", "lesson": "Lektion", "h5pactivity": "H5P",
+         "choice": "Abstimmung", "feedback": "Feedback", "workshop": "Gegenseitige Beurteilung", "data": "Datenbank",
+         "wiki": "Wiki", "lti": "Externes Tool", "scorm": "Lernpaket", "subsection": "Unterabschnitt", "bigbluebuttonbn": "Videokonferenz"}
 
 
 def module_files(m):
@@ -140,8 +152,9 @@ async def status() -> dict:
 
 
 @tool
-async def ueberblick(tage: int = 3) -> dict:
-    """Alles Wichtige auf einmal: neue Arbeitsblätter, offene Aufgaben, Fristen und Ankündigungen der letzten Tage."""
+async def ueberblick(tage: Tage = 3) -> dict:
+    """Der beste Einstieg, z. B. für "Was gibt es Neues?" oder "Was muss ich machen?": neue Materialien,
+    Aufgaben mit Abgabestatus, Fristen und Ankündigungen der letzten Tage aus allen Kursen auf einmal."""
     async def part(coro):
         try:
             return await asyncio.wait_for(coro, 24)
@@ -151,44 +164,65 @@ async def ueberblick(tage: int = 3) -> dict:
             return {"nicht_abrufbar": "Moodle war zu langsam."}
     await moodle.courses()
     neu, auf, fri, ank = await asyncio.gather(
-        part(neue_materialien(tage)), part(aufgaben(14, 7)), part(fristen(14)), part(ankuendigungen(tage)))
+        part(neue_materialien(tage, 20)), part(aufgaben(14, 7)), part(fristen(14)), part(ankuendigungen(tage)))
     return {"neue_materialien": neu, "aufgaben": auf, "fristen": fri, "ankuendigungen": ank}
 
 
 @tool
 async def kurse() -> list[dict]:
-    """Listet alle Moodle-Kurse mit kurs_id."""
+    """Listet alle eigenen Moodle-Kurse mit kurs_id."""
     return [clean({"kurs_id": c["id"], "name": plain(c["fullname"]), "link": f"{moodle.url}/course/view.php?id={c['id']}"})
             for c in await moodle.courses()]
 
 
+def activity(m, short=False):
+    files = [x for _, x in module_files(m)] + linked(m.get("description"))
+    item = {"name": plain(m["name"]), "typ": TYPES.get(m.get("modname"), m.get("modname")), "link": m.get("url")}
+    if m.get("modname") == "label":  # Textfeld: der Name ist nur der Textanfang
+        item = {"typ": item["typ"]}
+    if m.get("uservisible") is False:
+        item["gesperrt"] = plain(m.get("availabilityinfo")) or "noch nicht freigegeben"
+    if short:
+        return clean(item | {"dateien": len(files)})
+    return clean(item | {"text": about(m.get("description")), "dateien": files})
+
+
 @tool
-async def kurs_inhalt(kurs_id: int) -> list[dict]:
-    """Zeigt Abschnitte, Aktivitäten, Texte und Dateien (mit datei_id) eines Kurses."""
+async def kurs_inhalt(kurs_id: KursId,
+                      abschnitt: Annotated[str, Field(description="Optional: Nummer oder Teil des Namens eines Abschnitts")] = "") -> dict:
+    """Zeigt Abschnitte, Aktivitäten, Texte und Dateien (mit datei_id) eines Kurses.
+    Seiten, Buchkapitel und Dateien liest man danach mit moodle_datei_lesen, Glossare mit moodle_glossar."""
+    secs = await moodle.cached("core_course_get_contents", courseid=kurs_id)
+    want = abschnitt.strip().lower()
+    if want:
+        secs = [s for i, s in enumerate(secs) if want == str(s.get("section", i)) or want in plain(s.get("name")).lower()]
+        if not secs:
+            raise MoodleError(f"Keinen Abschnitt '{abschnitt}' gefunden.")
+    short = not want and sum(len(s.get("modules", [])) for s in secs) > 40
     out = []
-    for s in await moodle.cached("core_course_get_contents", courseid=kurs_id):
-        acts = [clean({"name": plain(m["name"]), "typ": m["modname"], "text": about(m.get("description")),
-                       "dateien": [x for _, x in module_files(m)] + linked(m.get("description")), "link": m.get("url")})
-                for m in s.get("modules", [])]
+    for s in secs:
+        acts = [activity(m, short) for m in s.get("modules", [])]
         if acts or s.get("summary"):
-            out.append(clean({"abschnitt": plain(s["name"]), "text": about(s.get("summary")),
+            out.append(clean({"abschnitt": plain(s["name"]), "nummer": s.get("section"), "text": about(s.get("summary"), 300 if short else 1500),
                               "dateien": linked(s.get("summary")), "inhalte": acts}))
-    return out
+    hint = "Großer Kurs: nur Übersicht. Für Texte und datei_id mit abschnitt=<nummer> nochmal abrufen." if short else None
+    return clean({"hinweis": hint, "abschnitte": out})
 
 
 @tool
-async def neue_materialien(tage: int = 3) -> dict:
-    """Dateien und Seiten, die in den letzten Tagen in irgendeinem Kurs neu oder geändert sind."""
+async def neue_materialien(tage: Tage = 3, anzahl: Annotated[int, Field(description="Höchstens so viele")] = 40) -> dict:
+    """Dateien, Seiten und Buchkapitel, die in den letzten Tagen in irgendeinem Kurs neu oder geändert sind, neueste zuerst."""
     since = time.time() - max(86400, days(tage, 60))
     res, errors = await pool(contents, await moodle.courses())
     new = [(t, {"kurs": plain(c["fullname"]), "aktivitaet": plain(m["name"]), **f})
-           for c, secs in res for s in secs for m in s.get("modules", []) for t, f in module_files(m) if t >= since]
+           for c, secs in res for s in secs for m in s.get("modules", []) for t, f in module_files(m)
+           if t >= since and m.get("uservisible") is not False]
     new.sort(key=lambda x: -x[0])
-    return clean({"anzahl": len(new), "neu": [x for _, x in new[:60]], "nicht_lesbar": errors}) | {"anzahl": len(new)}
+    return clean({"anzahl": len(new), "neu": [x for _, x in new[:max(1, min(anzahl, 100))]], "nicht_lesbar": errors}) | {"anzahl": len(new)}
 
 
 @tool
-async def suche(begriff: str) -> dict:
+async def suche(begriff: Annotated[str, Field(description="Ein oder mehrere Wörter, alle müssen vorkommen")]) -> dict:
     """Sucht in allen Kursen nach Namen und Texten von Aktivitäten, Abschnitten und Dateien."""
     words = begriff.lower().split()
     if not words:
@@ -207,7 +241,8 @@ async def suche(begriff: str) -> dict:
 
 
 @tool
-async def aufgaben(tage_voraus: int = 14, tage_zurueck: int = 7) -> dict:
+async def aufgaben(tage_voraus: Annotated[int, Field(description="Fristen bis so viele Tage voraus")] = 14,
+                   tage_zurueck: Annotated[int, Field(description="Fristen bis so viele Tage zurück")] = 7) -> dict:
     """Moodle-Aufgaben mit Text, Dateien, Frist, Abgabestatus und Rückmeldung der Lehrkraft."""
     now = time.time()
     lo, hi = now - days(tage_zurueck), now + days(tage_voraus)
@@ -238,7 +273,7 @@ async def aufgaben(tage_voraus: int = 14, tage_zurueck: int = 7) -> dict:
 
 
 @tool
-async def fristen(tage: int = 14) -> dict:
+async def fristen(tage: Annotated[int, Field(description="So viele Tage voraus")] = 14) -> dict:
     """Anstehende Fristen und Tests aus dem Moodle-Kalender, auch Quizze."""
     now = int(time.time())
     end = now + days(tage)
@@ -258,7 +293,7 @@ async def fristen(tage: int = 14) -> dict:
 
 
 @tool
-async def ankuendigungen(tage: int = 7) -> dict:
+async def ankuendigungen(tage: Annotated[int, Field(description="Wie viele Tage zurück")] = 7) -> dict:
     """Neue Ankündigungen der Lehrkräfte aus den Nachrichtenforen aller Kurse. Beiträge anderer Schüler sind nicht dabei."""
     since, kn = time.time() - max(86400, days(tage, 120)), await names()
     forums = [f for f in await moodle.cached("mod_forum_get_forums_by_courses") if f.get("type") == "news" and f["course"] in kn]
@@ -275,7 +310,7 @@ async def ankuendigungen(tage: int = 7) -> dict:
 
 
 @tool
-async def glossar(kurs_id: int, begriff: str = "") -> list[dict]:
+async def glossar(kurs_id: KursId, begriff: Annotated[str, Field(description="Optional: Suchwort")] = "") -> list[dict]:
     """Einträge der Glossare (Fachbegriffe) eines Kurses. Mit begriff wird in Begriffen und Erklärungen gesucht."""
     gl = (await moodle.cached("mod_glossary_get_glossaries_by_courses", **{"courseids[0]": kurs_id}))["glossaries"]
 
@@ -294,7 +329,7 @@ async def glossar(kurs_id: int, begriff: str = "") -> list[dict]:
 
 
 @tool
-async def benachrichtigungen(anzahl: int = 15) -> list[dict]:
+async def benachrichtigungen(anzahl: Annotated[int, Field(description="Wie viele")] = 15) -> list[dict]:
     """Die letzten Moodle-Benachrichtigungen. Sie werden dabei nicht als gelesen markiert."""
     d = await moodle.call("message_popup_get_popup_notifications", useridto=0, newestfirst=1, limit=max(1, min(anzahl, 50)), offset=0)
     return [clean({"titel": plain(n.get("subject")), "text": about(n.get("smallmessage") or n.get("text"), 600),
@@ -302,7 +337,7 @@ async def benachrichtigungen(anzahl: int = 15) -> list[dict]:
 
 
 @tool
-async def bewertungen(kurs_id: int) -> list[dict]:
+async def bewertungen(kurs_id: KursId) -> list[dict]:
     """Eigene Punkte und Rückmeldungen in einem Kurs, soweit die Lehrkraft sie in Moodle freigibt."""
     d = await moodle.call("gradereport_user_get_grade_items", courseid=kurs_id, userid=(await moodle.me())["userid"])
     return [clean({"was": plain(g.get("itemname")) or "Gesamt", "bewertung": plain(g.get("gradeformatted")), "maximal": g.get("grademax"),
@@ -311,7 +346,8 @@ async def bewertungen(kurs_id: int) -> list[dict]:
 
 
 @tool
-async def datei_lesen(datei_id: str, ab_seite: int = 1) -> dict:
+async def datei_lesen(datei_id: Annotated[str, Field(description="datei_id aus einem anderen Werkzeug")],
+                      ab_seite: Annotated[int, Field(description="Für lange Dateien: Fortsetzung laut hinweis")] = 1) -> dict:
     """Liest den Text eines Arbeitsblatts (PDF, Word, PowerPoint, Excel, OpenOffice, RTF, Bild, Foto, Moodle-Seite).
     datei_id kommt aus den anderen Werkzeugen. Lange Dateien kommen in Teilen: dann steht im hinweis, wie es weitergeht.
     Zeichnungen und Diagramme sind nicht sichtbar."""

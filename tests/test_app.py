@@ -51,7 +51,7 @@ def test_kurs_suche_bewertung(tmp_path):
     use(Fake(), tmp_path)
 
     async def run():
-        files = (await server.kurs_inhalt(1))[0]["inhalte"][0]["dateien"]
+        files = (await server.kurs_inhalt(1, "Woche 1"))["abschnitte"][0]["inhalte"][0]["dateien"]
         assert {"link": "https://example.org/a?b=1&c=2"} in files
         assert any(x.get("name") == "scan.png" for x in files) and not any("fremd" in str(x) for x in files)
         assert (await server.suche("bio diffusion"))["anzahl"] == 1 and (await server.suche("gibtsnicht"))["anzahl"] == 0
@@ -228,7 +228,7 @@ def test_seiten_buecher_glossare(tmp_path):
     use(Fake(), tmp_path)
 
     async def run():
-        acts = {a["name"]: a for a in (await server.kurs_inhalt(1))[0]["inhalte"]}
+        acts = {a.get("name"): a for a in (await server.kurs_inhalt(1, "Woche 1"))["abschnitte"][0]["inhalte"]}
         assert [f["name"] for f in acts["Buch Zelle"]["dateien"]] == ["Die Zelle", "Zellkern"]
         page = acts["Lernseite Osmose"]["dateien"][0]
         assert page["name"] == "Lernseite Osmose"
@@ -248,3 +248,20 @@ def test_filter_haengt_und_kein_rest(tmp_path):
     f.mode = "kein_rest"
     with pytest.raises(client.MoodleError, match="Schnittstelle für die Moodle-App"):
         go(use(f, tmp_path).me())
+
+
+def test_kurs_abschnitte_und_gesperrtes(tmp_path):
+    use(Fake(), tmp_path)
+
+    async def run():
+        r = await server.kurs_inhalt(1)
+        assert "Großer Kurs" in r["hinweis"] and r["abschnitte"][1]["inhalte"][0]["dateien"] == 0
+        r = await server.kurs_inhalt(1, "woche 1")
+        acts = r["abschnitte"][0]["inhalte"]
+        assert "hinweis" not in r and len(r["abschnitte"]) == 1
+        assert {"typ": "Test", "name": "Klausur", "gesperrt": "Ab 10.12. verfügbar"}.items() <= next(a for a in acts if a.get("name") == "Klausur").items()
+        assert next(a for a in acts if a["typ"] == "Textfeld") == {"typ": "Textfeld", "text": "Heft mitbringen!"}
+        assert len((await server.kurs_inhalt(1, "2"))["abschnitte"][0]["inhalte"]) == 45
+        with pytest.raises(client.MoodleError, match="Keinen Abschnitt"):
+            await server.kurs_inhalt(1, "Ferien")
+    go(run())
