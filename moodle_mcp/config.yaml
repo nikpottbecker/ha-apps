@@ -1,6 +1,6 @@
 name: Moodle für Claude
 description: Liest Kurse, Aufgaben und Arbeitsblätter aus Moodle (LOGINEO NRW LMS). Nur lesend.
-version: "1.0.0"
+version: "1.1.0"
 slug: moodle_mcp
 arch: [amd64, aarch64]
 homeassistant: "2026.12.0"
@@ -8,6 +8,10 @@ startup: application
 boot: auto
 init: true
 hassio_api: true
+ingress: true
+ingress_port: 8098
+panel_icon: mdi:school
+panel_admin: true
 discovery:
   - mcp
 options:

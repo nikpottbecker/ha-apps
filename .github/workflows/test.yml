@@ -1,0 +1,23 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: App bauen
+        run: docker build -t app moodle_mcp
+      - name: Tests in der App ausführen
+        run: |
+          docker run --rm -e APP_DIR=/app -v "$PWD/tests:/tests:ro" app sh -c \
+          "pip install -q pytest pillow reportlab && python -m pytest -q -p no:cacheprovider /tests"
+      - name: App starten
+        run: |
+          mkdir d && echo '{"moodle_url":""}' > d/options.json
+          docker run -d --name a -v "$PWD/d:/data" app && sleep 6
+          docker logs a && test "$(docker inspect -f '{{.State.Running}}' a)" = true

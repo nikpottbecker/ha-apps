@@ -10,4 +10,4 @@ configuration:
     description: Bleibt auf deinem Home Assistant. Claude sieht es nicht.
   token:
     name: Token (optional)
-    description: Nur nötig, wenn die Anmeldung über eine andere Seite läuft (SSO). Sonst leer lassen.
+    description: "Nur nötig, wenn die Anmeldung über eine andere Seite läuft (SSO). Anleitung auf der Statusseite der App."

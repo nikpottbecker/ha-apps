@@ -1,0 +1,154 @@
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+os.environ["ALLOW_HTTP"] = "1"
+for p in (Path(__file__).parent, Path(os.environ.get("APP_DIR", Path(__file__).parent.parent / "moodle_mcp"))):
+    sys.path.insert(0, str(p))
+import client  # noqa: E402
+import reader  # noqa: E402
+import server  # noqa: E402
+from fake_moodle import FILES, Fake, sso  # noqa: E402
+
+OPTS = {"benutzername": "u", "passwort": "pw"}
+
+
+def use(fake, tmp, **opts):
+    server.moodle = client.Moodle({**OPTS, "moodle_url": fake.url, **opts}, tmp)
+    return server.moodle
+
+
+def go(coro):
+    return asyncio.run(coro)
+
+
+@pytest.mark.parametrize("sub", ["", "/moodle"])
+def test_alles_auf_einmal(tmp_path, sub):
+    f = Fake(sub)
+    use(f, tmp_path, moodle_url=f.url + "/login/index.php")
+    r = go(server.ueberblick(3))
+    assert [x["name"] for x in r["neue_materialien"]["neu"]] == ["Blatt ä #1.pdf"]
+    a, = r["aufgaben"]["aufgaben"]
+    assert a["abgegeben"] is True and a["rueckmeldung"] == "Gut!" and a["bewertung"] == "12 / 15" and a["dateien"][0]["datei_id"]
+    assert [x["was"] for x in r["fristen"]["fristen"]] == ["Quiz: Zellen", "Abgabe ist fällig"]
+    assert [x["titel"] for x in r["ankuendigungen"]["ankuendigungen"]] == ["EVA"]
+    assert set(f.calls) <= client.ALLOWED and f.logins == 1
+
+
+def test_teil_fehlt_rest_bleibt(tmp_path):
+    f = Fake()
+    f.off = {"mod_forum_get_forums_by_courses", "mod_quiz_get_quizzes_by_courses"}
+    use(f, tmp_path)
+    r = go(server.ueberblick())
+    assert "nicht freigegeben" in r["ankuendigungen"]["nicht_abrufbar"]
+    assert r["fristen"]["hinweis"] and r["fristen"]["fristen"] and r["aufgaben"]["aufgaben"]
+
+
+def test_kurs_suche_bewertung(tmp_path):
+    use(Fake(), tmp_path)
+
+    async def run():
+        files = (await server.kurs_inhalt(1))[0]["inhalte"][0]["dateien"]
+        assert {"link": "https://example.org/a?b=1&c=2"} in files
+        assert any(x.get("name") == "scan.png" for x in files) and not any("fremd" in str(x) for x in files)
+        assert (await server.suche("bio diffusion"))["anzahl"] == 1 and (await server.suche("gibtsnicht"))["anzahl"] == 0
+        assert [x["was"] for x in await server.bewertungen(1)] == ["Test 1"]
+        assert (await server.benachrichtigungen())[0]["gelesen"] is False
+    go(run())
+
+
+def test_datei_ueber_moodle(tmp_path):
+    use(Fake(), tmp_path)
+
+    async def run():
+        fid = (await server.neue_materialien())["neu"][0]["datei_id"]
+        r = await server.datei_lesen(fid)
+        assert "Diffusion" in r["text"] and "Gescannte Aufgabe zwei" in r["text"] and r["hinweis"] == "Weiter mit ab_seite=5."
+        for bad in ("http://fremd/a.pdf", "/pluginfile.php/../../config.php", "/webservice/rest/server.php"):
+            with pytest.raises(client.MoodleError, match="Ungültige"):
+                await server.datei_lesen(bad)
+        with pytest.raises(client.MoodleError, match="nicht gelesen"):
+            await server.datei_lesen("/pluginfile.php/1/kaputt.docx")
+    go(run())
+
+
+@pytest.mark.parametrize("name,part", [("text.docx", "Zwei & drei"), ("bild.docx", "Gescannte Aufgabe"), ("scan.png", "Gescannte Aufgabe"), ("tabelle.xlsx", "Wort | 42")])
+def test_formate(name, part):
+    assert part in reader.read_file(name, FILES[name])[0]
+
+
+def test_folien_reihenfolge():
+    t = reader.read_file("folien.pptx", FILES["folien.pptx"])[0]
+    assert t.index("Nummer 2") < t.index("Nummer 10")
+
+
+def test_unbekannter_typ():
+    with pytest.raises(client.MoodleError):
+        reader.read_file("film.mp4", b"x")
+
+
+def test_falsches_passwort_nur_ein_versuch(tmp_path):
+    f = Fake()
+    use(f, tmp_path, passwort="falsch")
+
+    async def run():
+        for _ in range(3):
+            with pytest.raises(client.MoodleError, match="falsch") as e:
+                await server.kurse()
+            assert "pw" not in str(e.value)
+    go(run())
+    assert f.logins == 1
+
+
+def test_abgelaufener_token_wird_erneuert(tmp_path):
+    f = Fake()
+    use(f, tmp_path).token = "alt"
+    assert go(server.kurse())[0]["name"] == "Bio & EF"
+    assert oct((tmp_path / "token.json").stat().st_mode)[-3:] == "600"
+
+
+def test_sso_link(tmp_path):
+    f = Fake()
+    use(f, tmp_path, benutzername="", passwort="", token=sso("good"))
+    assert go(server.status())["verbunden"] and f.logins == 0
+
+
+def test_weiterleitung_schickt_nichts_weiter(tmp_path):
+    f = Fake("/moodle")
+    use(f, tmp_path, moodle_url=f.url.replace("/moodle", "/weg"))
+    with pytest.raises(client.MoodleError, match="anderes.example"):
+        go(server.kurse())
+
+
+def test_nur_https_und_nur_erlaubtes(tmp_path, monkeypatch):
+    m = use(Fake(), tmp_path)
+    with pytest.raises(client.MoodleError):
+        go(m.call("mod_assign_submit_for_grading"))
+    monkeypatch.delenv("ALLOW_HTTP")
+    with pytest.raises(client.MoodleError, match="https"):
+        client.Moodle({"moodle_url": "http://x.de"}, tmp_path)
+
+
+def test_werkzeuge_sind_lesend():
+    tools = go(server.app.list_tools())
+    assert len(tools) == 12 and all(t.annotations.readOnlyHint and t.description for t in tools)
+    assert "datei_id" in next(t for t in tools if t.name == "moodle_datei_lesen").inputSchema["properties"]
+
+
+def test_statusseite_nur_ueber_home_assistant(tmp_path):
+    use(Fake(), tmp_path)
+
+    async def get(ip):
+        out = []
+
+        async def send(m):
+            out.append(m)
+        await server.web({"type": "http", "client": (ip, 1)}, None, send)
+        return out
+    assert go(get("10.0.0.9"))[0]["status"] == 403
+    use(Fake(), tmp_path)
+    ok = go(get(server.INGRESS))
+    assert ok[0]["status"] == 200 and "verbunden" in ok[1]["body"].decode()

@@ -1,7 +1,7 @@
 # Moodle für Claude
 
 1. Unter **Konfiguration** Moodle-Adresse, Benutzername und Passwort eintragen und speichern.
-2. App starten und ins **Protokoll** schauen. Dort steht "Angemeldet als ..." oder was nicht passt.
+2. App starten und **Web-UI öffnen**. Dort steht, ob Moodle verbunden ist oder was nicht passt. Details stehen im **Protokoll**.
 3. **Einstellungen > Geräte & Dienste**: Unter "Entdeckt" erscheint Model Context Protocol. Hinzufügen und bestätigen.
 4. **Einstellungen > System > KI > Model Context Protocol > Haupt-URL > Zahnrad**: Moodle muss freigegeben sein. "Nur lesen" kann an bleiben.
 
