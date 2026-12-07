@@ -66,7 +66,7 @@ def pdf(encrypt=None, turn=0):
 
 
 FILES = {
-    "Blatt ä #1.pdf": pdf(), "scan.png": picture(), "kaputt.docx": b"nix", "film.mp4": b"x",
+    "Blatt ä #1.pdf": pdf(), "scan.png": picture(), "kaputt.docx": b"nix", "film.mp4": b"x", "index.html": b"<p>Osmose ist Diffusion. <a href='https://example.org/o'>Mehr</a></p>",
     "text.docx": zipped({"word/document.xml": "<w:p><w:t>" + "Lange Aufgabe. " * 30 + "</w:t></w:p><w:p><w:t>Zwei &amp; drei</w:t></w:p>"}),
     "bild.docx": zipped({"word/document.xml": "<w:p></w:p>", "word/media/a.png": picture()}),
     "folien.pptx": zipped({f"ppt/slides/slide{i}.xml": f"<a:p><a:t>Folie Nummer {i} {'x' * 300}</a:t></a:p>" for i in (1, 2, 10)}),
@@ -127,6 +127,10 @@ class Fake:
             return 200, "application/octet-stream", FILES[path.rsplit("/", 1)[-1]]
         fn = q["wsfunction"]
         self.calls.append(fn)
+        if self.mode == "filter_haengt" and q.get("moodlewssettingfilter") == "1":
+            return js({"exception": "moodle_exception", "errorcode": "ex_unabletolock", "message": "Unable to acquire a lock"})
+        if self.mode == "kein_rest":
+            return js({"exception": "webservice_access_exception", "errorcode": "accessexception", "message": "Access control exception"})
         return js({"exception": "e", "errorcode": "accessexception"} if fn in self.off else self.data(fn))
 
     def file(self, name, age=0):
@@ -142,7 +146,22 @@ class Fake:
                 {"name": "Diffusion", "modname": "resource", "url": self.url + "/mod/resource/view.php?id=3",
                  "description": f"<p>Lies <a href='{self.url}/webservice/pluginfile.php/7/intro/scan.png'>das</a> und <a href=\"https://example.org/a?b=1&amp;c=2\">dies</a></p>",
                  "contents": [self.file("Blatt ä #1.pdf"), self.file("text.docx", 30),
-                              {"type": "file", "filename": "fremd.pdf", "fileurl": "http://fremd.example/webservice/pluginfile.php/1/a.pdf", "timemodified": NOW}]}]}],
+                              {"type": "file", "filename": "fremd.pdf", "fileurl": "http://fremd.example/webservice/pluginfile.php/1/a.pdf", "timemodified": NOW}]},
+                {"name": "Lernseite Osmose", "modname": "page", "contents": [
+                    {"type": "file", "filename": "index.html", "filepath": "/", "timemodified": NOW, "fileurl": f"{self.url}/webservice/pluginfile.php/45/mod_page/content/index.html?forcedownload=1"}]},
+                {"name": "Buch Zelle", "modname": "book", "contents": [
+                    {"type": "content", "filename": "structure", "fileurl": None,
+                     "content": json.dumps([{"title": "Die Zelle", "href": "1/index.html"}, {"title": "Zellkern", "href": "2/index.html"}])},
+                    {"type": "file", "filename": "index.html", "filepath": "/2/", "content": "Zellkern", "timemodified": NOW,
+                     "fileurl": f"{self.url}/webservice/pluginfile.php/46/mod_book/chapter/2/index.html"},
+                    {"type": "file", "filename": "index.html", "filepath": "/1/", "content": "Die Zelle", "timemodified": NOW,
+                     "fileurl": f"{self.url}/webservice/pluginfile.php/46/mod_book/chapter/1/index.html"}]},
+                {"name": "Fachbegriffe", "modname": "glossary", "instance": 1},
+                {"name": "Heft mitbringen!", "modname": "label", "description": "<p>Heft mitbringen!</p>"}]}],
+            "mod_glossary_get_glossaries_by_courses": {"glossaries": [{"id": 1, "course": 1, "coursemodule": 8, "name": "Fachbegriffe"}]},
+            "mod_glossary_get_entries_by_letter": {"count": 2, "entries": [
+                {"concept": "Diffusion", "definition": "<p>Ausbreitung von Teilchen.</p>"}, {"concept": "Osmose", "definition": "<p>Durch eine Membran.</p>"}]},
+            "mod_glossary_get_entries_by_search": {"count": 1, "entries": [{"concept": "Osmose", "definition": "<p>Durch eine Membran.</p>"}]},
             "mod_assign_get_assignments": {"courses": [{"id": 1, "fullname": "Bio", "assignments": [
                 {"id": 3, "cmid": 4, "name": "Abgabe", "duedate": NOW + 90000, "timemodified": NOW, "intro": "<p>Mach das</p>", "introattachments": [self.file("text.docx")]},
                 {"id": 8, "cmid": 9, "name": "Uralt", "duedate": NOW - 9000000, "timemodified": 0, "intro": ""}]}]},

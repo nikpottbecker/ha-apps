@@ -21,6 +21,7 @@ ALLOWED = {
     "mod_assign_get_assignments", "mod_assign_get_submission_status", "mod_forum_get_forums_by_courses",
     "mod_forum_get_forum_discussions", "mod_quiz_get_quizzes_by_courses", "gradereport_user_get_grade_items",
     "core_calendar_get_action_events_by_timesort", "message_popup_get_popup_notifications",
+    "mod_glossary_get_glossaries_by_courses", "mod_glossary_get_entries_by_letter", "mod_glossary_get_entries_by_search",
 }
 
 
@@ -195,16 +196,23 @@ class Moodle:
             raise MoodleError("Diese Funktion ist nicht erlaubt.")
         if not self.token:
             await self.login("")
-        for attempt in (0, 1):
+        relogin, filters = True, "1"
+        while True:
             used = self.token
             d = await self.post("/webservice/rest/server.php", data={
                 "wstoken": used, "wsfunction": fn, "moodlewsrestformat": "json", "moodlewssettingfileurl": "1",
-                "moodlewssettingfilter": "1", **args})
+                "moodlewssettingfilter": filters, **args})
             if isinstance(d, dict) and d.get("exception"):
                 code = d.get("errorcode")
-                if code == "invalidtoken" and not attempt:
+                if code == "invalidtoken" and relogin:
+                    relogin = False
                     await self.login(used)
                     continue
+                if code == "ex_unabletolock" and filters == "1":  # Moodle-Filter hängen: einmal ohne Filter versuchen
+                    filters = "0"
+                    continue
+                if code == "accessexception" and fn == "core_webservice_get_site_info":
+                    raise MoodleError(OFF)
                 if code in CALL:
                     raise MoodleError(CALL[code])
                 raise MoodleError(f"Moodle-Fehler: {code}: {plain(d.get('message'))[:200]}")

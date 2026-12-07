@@ -66,6 +66,32 @@ def files_of(items):
     return out
 
 
+def module_files(m):
+    """Dateien einer Aktivität mit lesbaren Namen: Seiten heißen wie die Seite, Buchkapitel wie das Kapitel (in Buchreihenfolge)."""
+    items = m.get("contents") or []
+    order = {}
+    for f in items:
+        if f.get("type") == "content" and f.get("filename") == "structure":
+            try:
+                flat, todo = [], json.loads(f.get("content") or "[]")
+                while todo:
+                    x = todo.pop(0)
+                    flat.append(x.get("href"))
+                    todo[:0] = x.get("subitems") or []
+                order = {h: i for i, h in enumerate(flat)}
+            except (ValueError, AttributeError, TypeError):
+                pass
+    out = []
+    for f in items:
+        if f.get("filename") == "index.html" and m.get("modname") in ("page", "book"):
+            f = f | {"filename": plain(f.get("content")) if m["modname"] == "book" and f.get("content") else plain(m["name"])}
+        for item in files_of([f]):
+            key = order.get((f.get("filepath") or "/").strip("/") + "/index.html", len(order))
+            out.append((key, f.get("timemodified") or 0, item))
+    out.sort(key=lambda x: x[0])
+    return [(t, x) for _, t, x in out]
+
+
 def linked(text):
     """Dateien und Links, die direkt im Beschreibungstext stecken."""
     out, seen = [], set()
@@ -142,7 +168,7 @@ async def kurs_inhalt(kurs_id: int) -> list[dict]:
     out = []
     for s in await moodle.cached("core_course_get_contents", courseid=kurs_id):
         acts = [clean({"name": plain(m["name"]), "typ": m["modname"], "text": about(m.get("description")),
-                       "dateien": files_of(m.get("contents")) + linked(m.get("description")), "link": m.get("url")})
+                       "dateien": [x for _, x in module_files(m)] + linked(m.get("description")), "link": m.get("url")})
                 for m in s.get("modules", [])]
         if acts or s.get("summary"):
             out.append(clean({"abschnitt": plain(s["name"]), "text": about(s.get("summary")),
@@ -155,9 +181,8 @@ async def neue_materialien(tage: int = 3) -> dict:
     """Dateien und Seiten, die in den letzten Tagen in irgendeinem Kurs neu oder geändert sind."""
     since = time.time() - max(86400, days(tage, 60))
     res, errors = await pool(contents, await moodle.courses())
-    new = [(f.get("timemodified") or 0, {"kurs": plain(c["fullname"]), "aktivitaet": plain(m["name"]), **files_of([f])[0]})
-           for c, secs in res for s in secs for m in s.get("modules", []) for f in m.get("contents") or []
-           if (f.get("timemodified") or 0) >= since and files_of([f])]
+    new = [(t, {"kurs": plain(c["fullname"]), "aktivitaet": plain(m["name"]), **f})
+           for c, secs in res for s in secs for m in s.get("modules", []) for t, f in module_files(m) if t >= since]
     new.sort(key=lambda x: -x[0])
     return clean({"anzahl": len(new), "neu": [x for _, x in new[:60]], "nicht_lesbar": errors}) | {"anzahl": len(new)}
 
@@ -173,7 +198,7 @@ async def suche(begriff: str) -> dict:
     for c, secs in res:
         for s in secs:
             for m in s.get("modules", []):
-                files = files_of(m.get("contents")) + linked(m.get("description"))
+                files = [x for _, x in module_files(m)] + linked(m.get("description"))
                 hay = " ".join([c["fullname"], s["name"], m["name"], plain(m.get("description")), *(f.get("name") or "" for f in files)]).lower()
                 if all(w in hay for w in words):
                     hits.append(clean({"kurs": plain(c["fullname"]), "abschnitt": plain(s["name"]), "name": plain(m["name"]),
@@ -247,6 +272,25 @@ async def ankuendigungen(tage: int = 7) -> dict:
     res, errors = await pool(one, forums)
     out = sorted((x for r in res for x in r), key=lambda x: -x[0])
     return {"ankuendigungen": [x for _, x in out[:30]], "nicht_lesbar": errors}
+
+
+@tool
+async def glossar(kurs_id: int, begriff: str = "") -> list[dict]:
+    """Einträge der Glossare (Fachbegriffe) eines Kurses. Mit begriff wird in Begriffen und Erklärungen gesucht."""
+    gl = (await moodle.cached("mod_glossary_get_glossaries_by_courses", **{"courseids[0]": kurs_id}))["glossaries"]
+
+    async def one(g):
+        if begriff.strip():
+            d = await moodle.cached("mod_glossary_get_entries_by_search", id=g["id"], query=begriff.strip(), fullsearch=1, limit=30)
+        else:
+            d = await moodle.cached("mod_glossary_get_entries_by_letter", id=g["id"], letter="ALL", limit=100)
+        return clean({"glossar": plain(g["name"]), "anzahl": d.get("count"), "eintraege": [
+            clean({"begriff": plain(e.get("concept")), "erklaerung": about(e.get("definition"), 800),
+                   "dateien": files_of(e.get("attachments")) + linked(e.get("definition"))}) for e in d.get("entries") or []]})
+    res, errors = await pool(one, [g for g in gl if g.get("course") in (None, kurs_id)])
+    if errors and not res:
+        raise MoodleError(errors[0])
+    return res
 
 
 @tool

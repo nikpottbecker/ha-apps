@@ -30,7 +30,7 @@ def test_alles_auf_einmal(tmp_path, sub):
     f = Fake(sub)
     use(f, tmp_path, moodle_url=f.url + "/login/index.php")
     r = go(server.ueberblick(3))
-    assert [x["name"] for x in r["neue_materialien"]["neu"]] == ["Blatt ä #1.pdf"]
+    assert sorted(x["name"] for x in r["neue_materialien"]["neu"]) == ["Blatt ä #1.pdf", "Die Zelle", "Lernseite Osmose", "Zellkern"]
     a, = r["aufgaben"]["aufgaben"]
     assert a["abgegeben"] is True and a["rueckmeldung"] == "Gut!" and a["bewertung"] == "12 / 15" and a["dateien"][0]["datei_id"]
     assert [x["was"] for x in r["fristen"]["fristen"]] == ["Quiz: Zellen", "Abgabe ist fällig"]
@@ -134,7 +134,7 @@ def test_nur_https_und_nur_erlaubtes(tmp_path, monkeypatch):
 
 def test_werkzeuge_sind_lesend():
     tools = go(server.app.list_tools())
-    assert len(tools) == 12 and all(t.annotations.readOnlyHint and t.description for t in tools)
+    assert len(tools) == 13 and all(t.annotations.readOnlyHint and t.description for t in tools)
     assert "datei_id" in next(t for t in tools if t.name == "moodle_datei_lesen").inputSchema["properties"]
 
 
@@ -222,3 +222,29 @@ def test_seltsame_dateinamen(tmp_path, name):
     assert fid and fid.endswith("/" + name)
     FILES[name] = FILES["text.docx"] if name.endswith("docx") else FILES["Blatt ä #1.pdf"]
     assert go(server.datei_lesen(fid))["name"] == name
+
+
+def test_seiten_buecher_glossare(tmp_path):
+    use(Fake(), tmp_path)
+
+    async def run():
+        acts = {a["name"]: a for a in (await server.kurs_inhalt(1))[0]["inhalte"]}
+        assert [f["name"] for f in acts["Buch Zelle"]["dateien"]] == ["Die Zelle", "Zellkern"]
+        page = acts["Lernseite Osmose"]["dateien"][0]
+        assert page["name"] == "Lernseite Osmose"
+        r = await server.datei_lesen(page["datei_id"])
+        assert "Osmose ist Diffusion" in r["text"] and {"link": "https://example.org/o"} in r["dateien"]
+        g = await server.glossar(1)
+        assert [e["begriff"] for e in g[0]["eintraege"]] == ["Diffusion", "Osmose"] and g[0]["eintraege"][0]["erklaerung"] == "Ausbreitung von Teilchen."
+        assert [e["begriff"] for e in (await server.glossar(1, "osmose"))[0]["eintraege"]] == ["Osmose"]
+    go(run())
+
+
+def test_filter_haengt_und_kein_rest(tmp_path):
+    f = Fake()
+    f.mode = "filter_haengt"
+    use(f, tmp_path)
+    assert go(server.kurse())[0]["name"] == "Bio & EF"
+    f.mode = "kein_rest"
+    with pytest.raises(client.MoodleError, match="Schnittstelle für die Moodle-App"):
+        go(use(f, tmp_path).me())
