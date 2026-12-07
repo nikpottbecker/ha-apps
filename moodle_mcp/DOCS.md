@@ -11,7 +11,7 @@ Die App verbindet Claude (über Home Assistant) mit deinem Schul-Moodle. Sie **l
 
 ### Anmeldung über eine andere Seite (SSO)
 
-Wenn du dich bei Moodle mit einem Knopf wie „Mit … anmelden“ einloggst, klappt Benutzername/Passwort nicht. Dann brauchst du einen Token. Die Statusseite (Web-UI) zeigt dir einen Link und die Schritte dazu. Der Token-Link ist wie ein Passwort: nur in das Feld **Token** einfügen. Läuft der Token ab, zeigt die Statusseite das an. Dann einfach einen neuen holen.
+Wenn du dich bei Moodle mit einem Knopf wie „Mit … anmelden“ einloggst, klappt Benutzername/Passwort nicht. Dann brauchst du einen Token. Die Statusseite (Web-UI) zeigt dir einen Link und die Schritte dazu. Der Token-Link ist wie ein Passwort: nur in das Feld **Token** einfügen. Ein Token läuft je nach Schule nach einigen Wochen ab (Moodle-Standard: 12 Wochen). Dann zeigt die Statusseite das an, und du holst einfach einen neuen. (Mit Benutzername und Passwort erneuert die App ihn selbst.)
 
 ## Was Claude damit kann
 
