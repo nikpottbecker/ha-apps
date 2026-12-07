@@ -1,0 +1,13 @@
+configuration:
+  moodle_url:
+    name: Moodle-Adresse
+    description: Zum Beispiel https://123456.logineonrw-lms.de
+  benutzername:
+    name: Benutzername
+    description: Dein Moodle-Benutzername
+  passwort:
+    name: Passwort
+    description: Bleibt auf deinem Home Assistant. Claude sieht es nicht.
+  token:
+    name: Token (optional)
+    description: Nur nötig, wenn die Anmeldung über eine andere Seite läuft (SSO). Sonst leer lassen.
