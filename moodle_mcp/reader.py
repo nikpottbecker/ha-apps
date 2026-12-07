@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -158,6 +159,28 @@ def unzip(raw, name):
     return data
 
 
+def date_styles(z):
+    """Excel speichert ein Datum als Zahl. Hier steht, welche Zellformate ein Datum oder eine Uhrzeit meinen."""
+    if "xl/styles.xml" not in z.namelist():
+        return {}
+    root = ElementTree.fromstring(z.read("xl/styles.xml"))
+    codes = dict.fromkeys(map(str, range(14, 18)), "d") | {"22": "dh"} | dict.fromkeys(("18", "19", "20", "21"), "h")
+    for e in root.iter():
+        if e.tag.endswith("}numFmt"):
+            code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", e.get("formatCode") or "").lower()
+            codes[e.get("numFmtId")] = ("d" if re.search("[dy]", code) else "") + ("h" if "h" in code else "")
+    xfs = next((e for e in root if e.tag.endswith("}cellXfs")), [])
+    return {str(i): codes[x.get("numFmtId")] for i, x in enumerate(xfs) if codes.get(x.get("numFmtId"))}
+
+
+def as_date(value, style):
+    try:
+        d = datetime(1899, 12, 30) + timedelta(seconds=round(float(value) * 86400))
+    except (ValueError, OverflowError):
+        return value
+    return d.strftime({"d": "%d.%m.%Y", "h": "%H:%M"}.get(style, "%d.%m.%Y %H:%M"))
+
+
 def sheet(z):
     def local(e):
         return e.tag.rsplit("}", 1)[-1]
@@ -167,7 +190,10 @@ def sheet(z):
     shared = []
     if "xl/sharedStrings.xml" in z.namelist():
         shared = [texts(e) for e in ElementTree.fromstring(z.read("xl/sharedStrings.xml"))]
-    out = []
+    styles, out = date_styles(z), []
+    if "xl/workbook.xml" in z.namelist():
+        titles = [e.get("name") for e in ElementTree.fromstring(z.read("xl/workbook.xml")).iter() if local(e) == "sheet"]
+        out.append("Tabellenblätter: " + ", ".join(titles))
     for name in sorted((n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1])):
         out.append("--- Tabelle ---")
         for row in (e for e in ElementTree.fromstring(z.read(name)).iter() if local(e) == "row"):
@@ -175,6 +201,8 @@ def sheet(z):
             for c in (e for e in row if local(e) == "c"):
                 cells += [""] * min(50, column(c.get("r")) - 1 - len(cells))  # leere Zellen fehlen in der Datei
                 v = next((x.text or "" for x in c if local(x) == "v"), "")
+                if v and c.get("t", "n") == "n" and c.get("s") in styles:
+                    v = as_date(v, styles[c.get("s")])
                 cells.append(shared[int(v)] if c.get("t") == "s" and v else texts(c) if c.get("t") == "inlineStr" else v)
             if any(cells):
                 out.append(" | ".join(cells))
@@ -196,12 +224,14 @@ def office(raw, ext):
         for i, n in enumerate(names, 1):
             xml = z.read(n).decode("utf-8", "replace")
             # Doppelte Textfelder, gelöschter Text, Feldbefehle und Positionsangaben sind kein Inhalt.
-            xml = re.sub(r"(?s)<(mc:Fallback|w:delText|w:instrText|wp:posOffset|wp:align|wp14:pct\w+|text:tracked-changes|office:annotation)\b(?:[^>]*/>|[^>]*>.*?</\1>)", "", xml)
+            xml = re.sub(r"(?s)<(mc:Fallback|w:delText|w:instrText|wp:posOffset|wp:align|wp14:pct\w+|text:tracked-changes|office:annotation|office:automatic-styles)\b(?:[^>]*/>|[^>]*>.*?</\1>)", "", xml)
             xml = re.sub(r"<(w:tab|text:tab)\s*/>", "\t", xml)
             xml = re.sub(r"<text:s\b[^>]*/>", " ", xml)
             xml = re.sub(r"<(w:br|w:cr|a:br|text:line-break)\b[^>]*>", "<br>", xml)
-            xml = re.sub(r"</w:tc>", " | ", xml)
-            text = plain(re.sub(r"</(w:p|a:p|text:p|text:h|w:tr)>", "<br>", xml))
+            # Leere Zellen in OpenOffice-Tabellen. Sehr lange Wiederholungen füllen nur den Rand.
+            xml = re.sub(r'<table:table-cell\b(?:[^>]*?number-columns-repeated="(\d+)")?[^>]*/>', lambda m: " | " * int(m[1] or 1) if int(m[1] or 1) <= 20 else "", xml)
+            xml = re.sub(r"(</(w:p|text:p)>\s*)?</(w:tc|table:table-cell)>", " | ", xml)
+            text = plain(re.sub(r"</(w:p|a:p|text:p|text:h|w:tr|table:table-row)>", "<br>", xml))
             parts.append(f"--- Folie {i} ---\n{text}" if ext == "pptx" else text)
         text = "\n".join(parts)
         if len(text) < 300:  # Arbeitsblatt besteht wohl nur aus eingefügten Bildern

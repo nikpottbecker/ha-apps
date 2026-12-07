@@ -319,3 +319,22 @@ def test_gleiche_abfrage_nur_einmal_und_laedt_weiter(tmp_path):
                 await m.cached("mod_quiz_get_quizzes_by_courses")
         assert f.calls.count("mod_quiz_get_quizzes_by_courses") == 2
     go(run())
+
+
+def test_excel_datum_und_blattnamen():
+    raw = zipped({
+        "xl/workbook.xml": "<w xmlns='u'><sheets><sheet name='Termine'/></sheets></w>",
+        "xl/styles.xml": "<s xmlns='u'><numFmts><numFmt numFmtId='164' formatCode='dd.mm.yyyy'/><numFmt numFmtId='165' formatCode='0.0 &quot;Tage&quot;'/></numFmts>"
+                         "<cellXfs><xf numFmtId='0'/><xf numFmtId='164'/><xf numFmtId='165'/><xf numFmtId='20'/></cellXfs></s>",
+        "xl/worksheets/sheet1.xml": "<w xmlns='u'><row><c s='1'><v>46365</v></c><c s='2'><v>46365</v></c><c s='3'><v>0.5</v></c><c s='0'><v>3</v></c></row></w>"})
+    t = reader.read_file("a.xlsx", raw)[0]
+    assert "Termine" in t and t.endswith("09.12.2026 | 46365 | 12:00 | 3")
+
+
+@pytest.mark.parametrize("name,part,xml,want", [
+    ("a.docx", "word/document.xml", "<w:tr><w:tc><w:p><w:t>A</w:t></w:p></w:tc><w:tc><w:p><w:t>B</w:t></w:p></w:tc></w:tr><w:p><w:t>C</w:t></w:p>", "A | B | \nC"),
+    ("a.ods", "content.xml", "<office:automatic-styles><n:text>-</n:text></office:automatic-styles><table:table-row><table:table-cell a='1'><text:p>A</text:p></table:table-cell>"
+     "<table:table-cell table:number-columns-repeated=\"2\"/><table:table-cell><text:p>B</text:p></table:table-cell>"
+     "<table:table-cell table:number-columns-repeated=\"16380\"/></table:table-row><table:table-row/>", "A |  |  | B |")])
+def test_tabellen_bleiben_zeilen(name, part, xml, want):
+    assert reader.read_file(name, zipped({part: xml}))[0] == want
