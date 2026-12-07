@@ -15,11 +15,28 @@ from reportlab.pdfgen import canvas
 NOW = int(time.time())
 
 
-def picture():
+def picture(fmt="PNG", turn=0, scale=1, exif_turn=False):
     im = Image.new("RGB", (1200, 400), "white")
     ImageDraw.Draw(im).text((40, 100), "Gescannte Aufgabe zwei", fill=0, font=ImageFont.load_default(size=70))
-    b = io.BytesIO()
-    im.save(b, "PNG")
+    if turn:  # echter Scan: eine ganze Seite Text, quer eingelegt
+        im = Image.new("RGB", (1240, 1754), "white")
+        lines = ["Gescannte Aufgabe zwei", "Lies den Text und beantworte die Fragen.", "Wie entsteht Diffusion im Wasser?",
+                 "Beschreibe den Versuch mit eigenen Worten.", "Zeichne eine Skizze in dein Heft."] * 3
+        for i, line in enumerate(lines):
+            ImageDraw.Draw(im).text((60, 80 + i * 105), line, fill=0, font=ImageFont.load_default(size=44))
+        im = im.rotate(turn, expand=True, fillcolor="white")
+    if scale != 1:
+        im = im.resize((im.width * scale, im.height * scale))
+    b, kw = io.BytesIO(), {}
+    if exif_turn:  # Handyfoto: Pixel liegen quer, EXIF sagt "um 90 Grad drehen"
+        im = im.rotate(90, expand=True)
+        ex = Image.Exif()
+        ex[0x0112] = 6
+        kw["exif"] = ex
+    if fmt == "HEIF":
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    im.save(b, fmt, **kw)
     return b.getvalue()
 
 
@@ -31,9 +48,14 @@ def zipped(files):
     return b.getvalue()
 
 
-def pdf():
+def pdf(encrypt=None, turn=0):
     b = io.BytesIO()
-    c = canvas.Canvas(b)
+    c = canvas.Canvas(b, encrypt=encrypt)
+    if turn:
+        c.drawImage(ImageReader(io.BytesIO(picture(turn=turn))), 20, 20, 555, 800)
+        c.showPage()
+        c.save()
+        return b.getvalue()
     c.drawString(50, 700, "Arbeitsblatt Diffusion: Beschreibe den Vorgang im Wasserglas.")
     c.showPage()
     for _ in range(5):
@@ -48,6 +70,9 @@ FILES = {
     "text.docx": zipped({"word/document.xml": "<w:p><w:t>" + "Lange Aufgabe. " * 30 + "</w:t></w:p><w:p><w:t>Zwei &amp; drei</w:t></w:p>"}),
     "bild.docx": zipped({"word/document.xml": "<w:p></w:p>", "word/media/a.png": picture()}),
     "folien.pptx": zipped({f"ppt/slides/slide{i}.xml": f"<a:p><a:t>Folie Nummer {i} {'x' * 300}</a:t></a:p>" for i in (1, 2, 10)}),
+    "geschützt.pdf": pdf(encrypt="geheim"), "gedreht.pdf": pdf(turn=90), "halb.pdf": pdf()[:900],
+    "foto.heic": picture("HEIF"), "handy.jpg": picture("JPEG", scale=3, exif_turn=True), "ohne_endung": pdf(),
+    "windows.txt": "Übung für Größen".encode("cp1252"), "leer.pdf": b"",
     "tabelle.xlsx": zipped({"xl/sharedStrings.xml": "<s xmlns='u'><si><t>Wort</t></si></s>",
                             "xl/worksheets/sheet1.xml": "<w xmlns='u'><row><c t='s'><v>0</v></c><c><v>42</v></c></row></w>"}),
 }

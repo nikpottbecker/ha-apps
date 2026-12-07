@@ -21,7 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from client import Moodle, MoodleError, plain, private_write, when
-from reader import read_file
+from reader import OutOfTime, read_file
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT, WEB_PORT = int(os.environ.get("PORT", "8099")), int(os.environ.get("WEB_PORT", "8098"))
@@ -268,15 +268,22 @@ async def bewertungen(kurs_id: int) -> list[dict]:
 
 @tool
 async def datei_lesen(datei_id: str, ab_seite: int = 1) -> dict:
-    """Liest den Text eines Arbeitsblatts (PDF, Word, PowerPoint, Excel, OpenOffice, Bild, Moodle-Seite).
-    datei_id kommt aus den anderen Werkzeugen. Zeichnungen und Diagramme sind nicht sichtbar."""
-    raw = await moodle.download(datei_id)
+    """Liest den Text eines Arbeitsblatts (PDF, Word, PowerPoint, Excel, OpenOffice, RTF, Bild, Foto, Moodle-Seite).
+    datei_id kommt aus den anderen Werkzeugen. Lange Dateien kommen in Teilen: dann steht im hinweis, wie es weitergeht.
+    Zeichnungen und Diagramme sind nicht sichtbar."""
+    deadline = time.monotonic() + 24
+    raw = await moodle.download(datei_id, deadline - 8)
     name = datei_id.rsplit("/", 1)[-1]
     try:
-        text, hint = await asyncio.to_thread(read_file, name, raw, max(1, ab_seite))
+        text, hint = await asyncio.to_thread(read_file, name, raw, max(1, ab_seite), deadline)
+    except OutOfTime:
+        raise MoodleError("Das Lesen dauert zu lange (sehr große Datei oder viel Texterkennung). Bitte in Moodle öffnen.") from None
     except (subprocess.SubprocessError, zipfile.BadZipFile, KeyError, IndexError, ValueError, OSError, ParseError, RuntimeError):
         raise MoodleError("Diese Datei konnte nicht gelesen werden. Bitte in Moodle öffnen.") from None
-    return clean({"name": name, "text": text or "(kein Text gefunden)", "hinweis": hint})
+    out = {"name": name, "text": text or "(kein Text gefunden)", "hinweis": hint}
+    if name.lower().endswith((".html", ".htm")):  # Moodle-Seiten und Buchkapitel: Bilder und Dateien darin
+        out["dateien"] = linked(raw.decode("utf-8", "replace"))
+    return clean(out)
 
 
 def guard(asgi, secret):

@@ -246,7 +246,7 @@ class Moodle:
                     return path.replace("/webservice/", "/", 1)
         return None
 
-    async def download(self, fid):
+    async def download(self, fid, deadline=None):
         path = "/webservice" + fid.replace("/webservice/pluginfile.php/", "/pluginfile.php/", 1)
         if not path.startswith("/webservice/pluginfile.php/") or ".." in path.split("/"):
             raise MoodleError("Ungültige Datei-ID.")
@@ -256,13 +256,19 @@ class Moodle:
             used, buf = self.token, bytearray()
             try:
                 async with self.http.stream("POST", self.url + quote(path), data={"token": used}) as r:
+                    if r.status_code == 404:
+                        raise MoodleError("Diese Datei gibt es in Moodle nicht mehr.")
                     if r.status_code != 200:
-                        raise MoodleError(f"Datei nicht abrufbar (Status {r.status_code}).")
+                        check_status(r, self.url)
                     kind = r.headers.get("content-type", "")
                     async for chunk in r.aiter_bytes():
                         buf += chunk
                         if len(buf) > MAX_FILE:
-                            raise MoodleError("Die Datei ist größer als 40 MB.")
+                            raise MoodleError("Die Datei ist größer als 40 MB. Bitte in Moodle öffnen.")
+                        if deadline and time.monotonic() > deadline:
+                            raise MoodleError("Die Datei lädt zu langsam. Bitte gleich nochmal versuchen oder in Moodle öffnen.")
+            except httpx.TimeoutException:
+                raise MoodleError("Moodle liefert die Datei nicht rechtzeitig. Bitte gleich nochmal versuchen.") from None
             except httpx.HTTPError as e:
                 raise MoodleError(f"Download fehlgeschlagen ({type(e).__name__}).") from None
             if "json" in kind and b'"errorcode"' in buf[:3000]:

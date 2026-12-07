@@ -70,7 +70,7 @@ def test_datei_ueber_moodle(tmp_path):
         for bad in ("http://fremd/a.pdf", "/pluginfile.php/../../config.php", "/webservice/rest/server.php"):
             with pytest.raises(client.MoodleError, match="Ungültige"):
                 await server.datei_lesen(bad)
-        with pytest.raises(client.MoodleError, match="nicht gelesen"):
+        with pytest.raises(client.MoodleError, match="beschädigt"):
             await server.datei_lesen("/pluginfile.php/1/kaputt.docx")
     go(run())
 
@@ -192,3 +192,33 @@ def test_nicht_erreichbar(tmp_path):
     m = client.Moodle({**OPTS, "moodle_url": "http://127.0.0.1:1"}, tmp_path)
     with pytest.raises(client.MoodleError, match="nicht erreichbar"):
         go(m.me())
+
+
+@pytest.mark.parametrize("name,part", [
+    ("gedreht.pdf", "Gescannte Aufgabe"), ("foto.heic", "Gescannte Aufgabe"), ("handy.jpg", "Gescannte Aufgabe"),
+    ("ohne_endung", "Diffusion"), ("windows.txt", "Übung für Größen")])
+def test_schwierige_dateien(name, part):
+    assert part in reader.read_file(name, FILES[name])[0]
+
+
+@pytest.mark.parametrize("name,text", [("geschützt.pdf", "Passwort"), ("halb.pdf", "beschädigt"), ("leer.pdf", "leer"),
+                                       ("kaputt.docx", "beschädigt")])
+def test_kaputte_dateien_klare_meldung(name, text):
+    with pytest.raises(client.MoodleError, match=text):
+        reader.read_file(name, FILES[name])
+
+
+def test_zeitgrenze_wird_eingehalten():
+    import time
+    start = time.monotonic()
+    text, hint = reader.read_file("Blatt ä #1.pdf", FILES["Blatt ä #1.pdf"], deadline=time.monotonic() + 2)
+    assert time.monotonic() - start < 4 and "Diffusion" in text and "ab_seite=" in hint
+
+
+@pytest.mark.parametrize("name", ["Blatt ä #1.pdf", "100% fertig?.docx", "a b+c&d=e.pdf", "Ärger (1).PDF"])
+def test_seltsame_dateinamen(tmp_path, name):
+    f = Fake()
+    fid = use(f, tmp_path).file_id(f.file(name)["fileurl"])
+    assert fid and fid.endswith("/" + name)
+    FILES[name] = FILES["text.docx"] if name.endswith("docx") else FILES["Blatt ä #1.pdf"]
+    assert go(server.datei_lesen(fid))["name"] == name
