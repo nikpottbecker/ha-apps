@@ -4,14 +4,8 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 
 ## Offen
 
-1. Moodle 4.1–4.5/5.x: jede Abfrage am Moodle-Quellcode prüfen (Parameter, Rückgabefelder, "nicht als gesehen markieren")
-2. Anmeldung: Wartungsmodus, falsche Adresse, abgelaufener SSO-Token, klare deutsche Meldungen
-3. Dateien: verschlüsselte/kaputte/gedrehte/riesige PDFs, HEIC, Handyfotos, seltsame Dateinamen, harte Zeitgrenze < 27 s
-4. Inhalte: Seiten (mod_page), Bücher (mod_book), Verzeichnisse (mod_folder), Links (mod_url), Glossare, Textfelder (mod_label), Aufgaben mit Rückmeldung
-5. Tempo bei 30 Kursen, kurze Antworten, Werkzeugbeschreibungen
-6. Statusseite: Handy, hell/dunkel, Hilfe je Fehler
-7. App: amd64/aarch64, kleines Image, Healthcheck, de/en, Icon, Doku, Changelog, Version
-8. Sicherheit: keine Geheimnisse in Logs/Fehlern/URLs, keine fremden Hosts, Pakete fest versioniert
+1. Strenger Review des ganzen Codes (läuft): echte Fehler, sonst nichts.
+2. Auf echtem Gerät testen (nur der Besitzer kann das): Home Assistant, echtes Schul-Moodle, SSO-Link.
 
 ## Erledigt
 
@@ -21,7 +15,19 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 - Seiten heißen wie die Seite, Buchkapitel wie das Kapitel in Buchreihenfolge. Neues Werkzeug moodle_glossar.
 - Fund im Echttest: moodlewssettingfilter=1 kann ex_unabletolock liefern. Dann einmal ohne Filter. Fehlende REST-Freigabe meldet jetzt "Schnittstelle nicht aktiviert" statt "Abfrage nicht freigegeben".
 
+- Moodle 4.1, 4.5 und 5.0: GitHub Actions startet je ein echtes Moodle, legt Testkurse an, prüft alle Werkzeuge im fertigen App-Image und danach, dass nur erlaubte Ereignisse entstanden sind. Alle grün.
+- Quellcode-Prüfung (tests/moodle/pruefen.php) läuft in CI für jede Version mit.
+- 30 Kurse: höchstens 6 Abfragen gleichzeitig, nach 18 s wird gezeigt, was da ist, mit Hinweis auf fehlende Kurse.
+- Unerwartete Fehler: Meldung ohne interne Details, im Log nur der Fehlertyp.
+- App: amd64 und aarch64 in CI gebaut, Healthcheck, Watchdog, de/en, Icon und Logo, Doku, Changelog, Version 1.2.0.
+- Statusseite: Handy, hell und dunkel, eigene Hilfe je Fehler, SSO-Anleitung.
+- Sicherheit: Token nur im POST-Body, Downloads nur vom eingestellten Host ohne Weiterleitung, Fehler und Logs ohne Token oder Passwort, alle Pakete fest versioniert.
+
 ## Entscheidungen
+
+- Basis bleibt python:3.13-slim-bookworm statt trixie: antiword und die Tesseract-Sprachpakete sind dort sicher verfügbar und getestet.
+- Jede neue Anmeldung über token.php kann in Moodle eine "Neue Anmeldung"-Mail auslösen. Deshalb wird der Token gemerkt und nur bei invalidtoken neu angemeldet.
+
 
 - WICHTIG, gefunden am echten Moodle 4.5: `mod_assign_get_submission_status` löst `\mod_assign\event\feedback_viewed` aus, sobald eine Bewertung existiert ("Rückmeldung angesehen"). `gradereport_user_get_grade_items` und `gradereport_overview_get_course_grades` legen beim Lesen fehlende Bewertungsaspekte an (`grade_item_created/updated`, mit dem Schülerkonto als Auslöser). Alle drei sind deshalb raus aus ALLOWED. Folge: Werkzeug `bewertungen` entfällt, Aufgaben zeigen keine Note mehr. Abgabestatus kommt jetzt aus dem Kalender (Moodle zeigt "Abgabe hinzufügen" nur bis zur Abgabe, geprüft in mod_assign_core_calendar_provide_event_action). Rückmeldungen erscheinen über die Benachrichtigungen, die jetzt im Überblick stehen.
 - tests/moodle/ereignisse.php prüft nach einem Testlauf, welche Ereignisse das Schülerkonto ausgelöst hat. Erlaubt: webservice_function_called, webservice_token_sent/created, user_loggedin.
