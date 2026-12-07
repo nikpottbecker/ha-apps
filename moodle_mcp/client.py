@@ -23,6 +23,21 @@ ALLOWED = {
 }
 
 
+APP_OFF = "Die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert."
+KNOWN = {
+    "invalidlogin": "Benutzername oder Passwort falsch, oder die Anmeldung geht nur über eine andere Seite (SSO).",
+    "enablewsdescription": APP_OFF, "servicenotavailable": APP_OFF,
+    "sitepolicynotagreed": "Bitte zuerst im Browser den Moodle-Richtlinien zustimmen.",
+    "forcepasswordchangenotice": "Bitte zuerst im Browser das Moodle-Passwort ändern.",
+    "usernotfullysetup": "Bitte zuerst im Browser das Moodle-Profil vervollständigen.",
+}
+# Geht von allein vorbei, darum wird die Anmeldung danach nicht gesperrt.
+TEMPORARY = {
+    "sitemaintenance": "Moodle wird gerade gewartet. Bitte später nochmal versuchen.",
+    "upgraderunning": "Moodle wird gerade aktualisiert. Bitte später nochmal versuchen.",
+}
+
+
 class MoodleError(Exception):
     """Fehler mit verständlicher Meldung (enthält nie Zugangsdaten)."""
 
@@ -72,7 +87,9 @@ class Moodle:
         self.fixed = self.token = parse_token(opts.get("token"))
         self.blocked = self.info = None
         self.lock, self.memo = asyncio.Lock(), {}
-        self.http = httpx.AsyncClient(timeout=15, follow_redirects=False, limits=httpx.Limits(max_connections=4))
+        self.http = httpx.AsyncClient(
+            # Große Kurse brauchen lange. Auf eine freie Verbindung zu warten ist kein Fehler (pool=None).
+            timeout=httpx.Timeout(24, connect=10, pool=None), follow_redirects=False, limits=httpx.Limits(max_connections=4))
         self.cache = data / "token.json"
         if not self.token and self.cache.exists():
             try:
@@ -88,11 +105,15 @@ class Moodle:
             raise MoodleError("In der App-Konfiguration fehlt die Moodle-Adresse.")
         try:
             r = await self.http.post(self.url + path, **kw)
+        except httpx.ReadTimeout:
+            raise MoodleError("Moodle antwortet gerade zu langsam. Bitte gleich nochmal versuchen.") from None
         except (httpx.HTTPError, httpx.InvalidURL) as e:
             raise MoodleError(f"Moodle ist nicht erreichbar ({type(e).__name__}).") from None
         if r.is_redirect:
             host = urlsplit(urljoin(self.url, r.headers.get("location", ""))).netloc
             raise MoodleError(f"Moodle leitet weiter auf {host}. Bitte die genaue Adresse eintragen.")
+        if r.status_code >= 500 or r.status_code == 429:
+            raise MoodleError(f"Moodle ist gerade gestört, überlastet oder in Wartung (Status {r.status_code}). Bitte später nochmal versuchen.")
         if r.status_code != 200:
             raise MoodleError(f"Moodle antwortet mit Status {r.status_code}. Stimmt die Adresse?")
         try:
@@ -115,13 +136,9 @@ class Moodle:
                 "username": self.user, "password": self.password, "service": "moodle_mobile_app"})
             if not isinstance(d, dict) or not d.get("token"):
                 code = str(d.get("errorcode") or "") if isinstance(d, dict) else ""
-                off = "Die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert."
-                self.blocked = {
-                    "invalidlogin": "Benutzername oder Passwort falsch, oder die Anmeldung geht nur über eine andere Seite (SSO).",
-                    "enablewsdescription": off, "servicenotavailable": off,
-                    "sitepolicynotagreed": "Bitte zuerst im Browser den Moodle-Richtlinien zustimmen.",
-                    "forcepasswordchangenotice": "Bitte zuerst im Browser das Moodle-Passwort ändern.",
-                }.get(code, f"Anmeldung abgelehnt ({code or 'unbekannt'}).") + " Danach App neu starten."
+                if code in TEMPORARY:
+                    raise MoodleError(TEMPORARY[code])
+                self.blocked = KNOWN.get(code, f"Anmeldung abgelehnt ({code or 'unbekannt'}).") + " Danach App neu starten."
                 raise MoodleError(self.blocked)
             self.token = d["token"]
             private_write(self.cache, json.dumps({"url": self.entered, "user": self.user, "token": self.token}))
@@ -143,7 +160,9 @@ class Moodle:
                     continue
                 if code in ("accessexception", "invalidrecord"):
                     raise MoodleError("Diese Abfrage ist in eurem Moodle nicht freigegeben.")
-                raise MoodleError(f"Moodle-Fehler: {code}: {plain(d.get('message'))[:200]}")
+                raise MoodleError(TEMPORARY.get(code) or KNOWN.get(code) or f"Moodle-Fehler: {code}: {plain(d.get('message'))[:200]}")
+            if not isinstance(d, (dict, list)):
+                raise MoodleError("Moodle hat eine leere Antwort geschickt.")
             return d
 
     async def cached(self, fn, **args):
@@ -159,7 +178,10 @@ class Moodle:
 
     async def me(self, fresh=False):
         if fresh or not self.info:
-            self.info = await self.call("core_webservice_get_site_info")
+            info = await self.call("core_webservice_get_site_info")
+            if not isinstance(info, dict) or "userid" not in info:
+                raise MoodleError("Unerwartete Antwort. Stimmt die Moodle-Adresse?")
+            self.info = info
             site = (self.info.get("siteurl") or "").rstrip("/")
             # Gleiches Moodle, andere Schreibweise (z. B. Unterordner). Fremde Hosts nie übernehmen.
             if site and urlsplit(site)[:2] == urlsplit(self.url)[:2]:
@@ -192,9 +214,11 @@ class Moodle:
             used, buf = self.token, bytearray()
             try:
                 async with self.http.stream("POST", self.url + quote(path), data={"token": used}) as r:
-                    if r.status_code != 200:
-                        raise MoodleError(f"Datei nicht abrufbar (Status {r.status_code}).")
                     kind = r.headers.get("content-type", "")
+                    # Manche Versionen melden einen abgelaufenen Token als JSON mit Fehlerstatus.
+                    if r.status_code != 200 and "json" not in kind:
+                        gone = " Sie wurde wohl gelöscht oder ersetzt." if r.status_code == 404 else ""
+                        raise MoodleError(f"Datei nicht abrufbar (Status {r.status_code}).{gone}")
                     async for chunk in r.aiter_bytes():
                         buf += chunk
                         if len(buf) > MAX_FILE:
@@ -206,4 +230,6 @@ class Moodle:
                     await self.login(used)
                     continue
                 raise MoodleError("Moodle erlaubt den Zugriff auf diese Datei nicht.")
+            if r.status_code != 200:
+                raise MoodleError(f"Datei nicht abrufbar (Status {r.status_code}).")
             return bytes(buf)

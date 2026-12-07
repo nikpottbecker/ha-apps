@@ -1,5 +1,6 @@
 """Moodle (nur lesend) als MCP-Server für Home Assistant, mit Statusseite."""
 import asyncio
+import contextvars
 import functools
 import hmac
 import html
@@ -21,12 +22,16 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from client import Moodle, MoodleError, plain, private_write, when
-from reader import read_file
+from reader import decode, read_file
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT, WEB_PORT = int(os.environ.get("PORT", "8099")), int(os.environ.get("WEB_PORT", "8098"))
 INGRESS = os.environ.get("INGRESS_IP", "172.30.32.2")
 moodle: Moodle = None
+STARTED = contextvars.ContextVar("started", default=None)
+MAX_OUT = 60000  # Zeichen, mehr passt kaum in ein Gespräch
+ODD = (KeyError, TypeError, AttributeError, IndexError, ValueError)  # Antwort sieht anders aus als erwartet
+ODD_TEXT = "Moodle hat unerwartet geantwortet. Das Werkzeug passt wohl nicht zu eurer Moodle-Version."
 app = FastMCP(
     "Moodle", stateless_http=True, json_response=True, log_level="WARNING",
     instructions="Liest ein Schul-Moodle (z. B. LOGINEO NRW LMS). Nur lesend. Für 'was ist neu' moodle_ueberblick nutzen. "
@@ -35,12 +40,21 @@ app = FastMCP(
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
 
+def left(total):
+    """Sekunden, die vom laufenden Aufruf noch übrig sind."""
+    begin = STARTED.get()
+    return max(1, total - (time.monotonic() - begin if begin else 0))
+
+
 def tool(fn):
     """Meldet ein lesendes Werkzeug an und bleibt unter dem 30-Sekunden-Limit von Home Assistant."""
     @functools.wraps(fn)
     async def wrapped(*a, **k):
+        STARTED.set(time.monotonic())
         try:
             return await asyncio.wait_for(fn(*a, **k), 27)
+        except ODD:
+            raise MoodleError(ODD_TEXT) from None
         except TimeoutError:
             raise MoodleError("Moodle antwortet gerade zu langsam. Bitte gleich nochmal versuchen.") from None
     app.tool(name="moodle_" + fn.__name__, annotations=ToolAnnotations(
@@ -56,11 +70,16 @@ def days(n, hi=365):
     return max(0, min(int(n), hi)) * 86400
 
 
+def title(f):
+    """Buchkapitel heißen in Moodle alle index.html, der echte Titel steht daneben."""
+    return (plain(f.get("content")) if f.get("filename") == "index.html" else "") or f.get("filename")
+
+
 def files_of(items):
     out = []
     for f in items or []:
         if fid := moodle.file_id(f.get("fileurl")):
-            out.append(clean({"name": f.get("filename"), "datei_id": fid, "geaendert": when(f.get("timemodified"))}))
+            out.append(clean({"name": title(f), "datei_id": fid, "geaendert": when(f.get("timemodified"))}))
         elif f.get("type") == "url" and str(f.get("fileurl")).startswith(("https://", "http://")):
             out.append({"name": f.get("filename"), "link": f["fileurl"]})
     return out
@@ -89,7 +108,8 @@ async def names():
 
 
 async def pool(fn, items, n=4):
-    """Führt fn für alle aus. Gibt (Ergebnisse, Fehlertexte) zurück, ein Fehler stoppt nicht den Rest."""
+    """Führt fn für alle aus. Gibt (Ergebnisse, Fehlertexte) zurück.
+    Ein Fehler stoppt nicht den Rest, und was zu lange dauert, fehlt nur selbst."""
     sem = asyncio.Semaphore(n)
 
     async def one(x):
@@ -98,8 +118,21 @@ async def pool(fn, items, n=4):
                 return await fn(x), None
             except MoodleError as e:
                 return None, str(e)
-    res = await asyncio.gather(*(one(x) for x in items))
-    return [r for r, e in res if e is None], sorted({e for _, e in res if e})
+            except ODD:
+                return None, ODD_TEXT
+    tasks = [asyncio.create_task(one(x)) for x in items]
+    if not tasks:
+        return [], []
+    try:
+        _, late = await asyncio.wait(tasks, timeout=left(22))
+    finally:
+        for t in tasks:
+            t.cancel()
+    res = [t.result() for t in tasks if t not in late]
+    errors = sorted({e for _, e in res if e})
+    if late:
+        errors.append(f"{len(late)} von {len(tasks)} Abfragen waren zu langsam und fehlen hier. Gleich nochmal versuchen.")
+    return [r for r, e in res if e is None], errors
 
 
 async def contents(course):
@@ -118,9 +151,11 @@ async def ueberblick(tage: int = 3) -> dict:
     """Alles Wichtige auf einmal: neue Arbeitsblätter, offene Aufgaben, Fristen und Ankündigungen der letzten Tage."""
     async def part(coro):
         try:
-            return await asyncio.wait_for(coro, 24)
+            return await asyncio.wait_for(coro, left(25))
         except MoodleError as e:
             return {"nicht_abrufbar": str(e)}
+        except ODD:
+            return {"nicht_abrufbar": ODD_TEXT}
         except TimeoutError:
             return {"nicht_abrufbar": "Moodle war zu langsam."}
     await moodle.courses()
@@ -137,17 +172,37 @@ async def kurse() -> list[dict]:
 
 
 @tool
-async def kurs_inhalt(kurs_id: int) -> list[dict]:
-    """Zeigt Abschnitte, Aktivitäten, Texte und Dateien (mit datei_id) eines Kurses."""
-    out = []
-    for s in await moodle.cached("core_course_get_contents", courseid=kurs_id):
-        acts = [clean({"name": plain(m["name"]), "typ": m["modname"], "text": about(m.get("description")),
-                       "dateien": files_of(m.get("contents")) + linked(m.get("description")), "link": m.get("url")})
-                for m in s.get("modules", [])]
-        if acts or s.get("summary"):
-            out.append(clean({"abschnitt": plain(s["name"]), "text": about(s.get("summary")),
-                              "dateien": linked(s.get("summary")), "inhalte": acts}))
-    return out
+async def kurs_inhalt(kurs_id: int, abschnitt: str = "") -> list[dict]:
+    """Zeigt Abschnitte, Aktivitäten, Texte und Dateien (mit datei_id) eines Kurses.
+    Mit abschnitt (Teil des Namens) nur diesen Teil. Sehr große Kurse kommen gekürzt, dann abschnitt nutzen."""
+    secs = [s for s in await moodle.cached("core_course_get_contents", courseid=kurs_id)
+            if abschnitt.strip().lower() in plain(s["name"]).lower()]
+
+    def build(limit):
+        out = []
+        for s in secs:
+            acts = [clean({"name": plain(m["name"]), "typ": m["modname"], "text": about(m.get("description"), limit),
+                           "gesperrt": about(m.get("availabilityinfo"), 300) if m.get("uservisible") is False else None,
+                           "termine": [f"{plain(d.get('label'))} {when(d.get('timestamp'))}" for d in m.get("dates") or [] if d.get("timestamp")],
+                           "dateien": files_of(m.get("contents")) + linked(m.get("description")), "link": m.get("url")})
+                    for m in s.get("modules", [])]
+            if acts or s.get("summary"):
+                out.append(clean({"abschnitt": plain(s["name"]), "text": about(s.get("summary"), limit),
+                                  "dateien": linked(s.get("summary")), "inhalte": acts}))
+        return out
+    for limit in (1500, 200):
+        out = build(limit)
+        if len(json.dumps(out, ensure_ascii=False)) <= MAX_OUT:
+            return out
+    if len(out) == 1:
+        acts, size = out[0]["inhalte"], 0
+        for n, a in enumerate(acts):
+            size += len(json.dumps(a, ensure_ascii=False))
+            if n and size > MAX_OUT:
+                return [out[0] | {"inhalte": acts[:n], "hinweis": f"{len(acts) - n} weitere Inhalte nicht gezeigt. Mit moodle_suche gezielt suchen."}]
+        return out
+    return [{"hinweis": "Der Kurs ist sehr groß. Für Dateien und Texte bitte mit abschnitt einen Teil abrufen."}] + [
+        {"abschnitt": s["abschnitt"], "inhalte": [a["name"] for a in s.get("inhalte", [])][:40]} for s in out]
 
 
 @tool
@@ -174,7 +229,7 @@ async def suche(begriff: str) -> dict:
         for s in secs:
             for m in s.get("modules", []):
                 files = files_of(m.get("contents")) + linked(m.get("description"))
-                hay = " ".join([c["fullname"], s["name"], m["name"], plain(m.get("description")), *(f.get("name") or "" for f in files)]).lower()
+                hay = " ".join([plain(c["fullname"]), plain(s["name"]), plain(m["name"]), plain(m.get("description")), *(f.get("name") or "" for f in files)]).lower()
                 if all(w in hay for w in words):
                     hits.append(clean({"kurs": plain(c["fullname"]), "abschnitt": plain(s["name"]), "name": plain(m["name"]),
                                        "text": about(m.get("description"), 300), "dateien": files[:15], "link": m.get("url")}))
@@ -192,6 +247,7 @@ async def aufgaben(tage_voraus: int = 14, tage_zurueck: int = 7) -> dict:
             if lo <= (a.get("duedate") or a.get("timemodified") or 0) <= hi:
                 out.append((a.get("duedate") or 9e12, a["id"], clean({
                     "kurs": plain(c["fullname"]), "name": plain(a["name"]), "frist": when(a.get("duedate")),
+                    "abgabe_moeglich_bis": when(a.get("cutoffdate")), "abgegeben": "keine Online-Abgabe" if a.get("nosubmissions") else "unbekannt",
                     "text": about(a.get("intro"), 3000),
                     "dateien": files_of(a.get("introattachments")) + linked(a.get("intro")),
                     "link": f"{moodle.url}/mod/assign/view.php?id={a['cmid']}"})))
@@ -202,14 +258,15 @@ async def aufgaben(tage_voraus: int = 14, tage_zurueck: int = 7) -> dict:
         try:
             s = await moodle.call("mod_assign_get_submission_status", assignid=x[1])
         except MoodleError:
-            return item | {"abgegeben": "unbekannt"}
+            return
         last, fb = s.get("lastattempt") or {}, s.get("feedback") or {}
         subs = [last.get("submission") or {}, last.get("teamsubmission") or {}]
-        item["abgegeben"] = any(y.get("status") == "submitted" for y in subs)
+        if item["abgegeben"] == "unbekannt":
+            item["abgegeben"] = any(y.get("status") == "submitted" for y in subs)
         note = " ".join(plain(e.get("text")) for p in fb.get("plugins") or [] for e in p.get("editorfields") or [])
-        return item | clean({"bewertung": plain(fb.get("gradefordisplay")), "rueckmeldung": note[:2000]})
-    done, _ = await pool(state, out[:25])
-    return {"aufgaben": done, "weitere_nicht_gezeigt": max(0, len(out) - 25)}
+        item |= clean({"verlaengert_bis": when(last.get("extensionduedate")), "bewertung": plain(fb.get("gradefordisplay")), "rueckmeldung": note[:2000]})
+    await pool(state, out[:25])
+    return {"aufgaben": [x[2] for x in out[:25]], "weitere_nicht_gezeigt": max(0, len(out) - 25)}
 
 
 @tool
@@ -224,7 +281,7 @@ async def fristen(tage: int = 14) -> dict:
     try:
         kn = await names()
         for q in (await moodle.cached("mod_quiz_get_quizzes_by_courses"))["quizzes"]:
-            if q.get("coursemodule") not in known and q["id"] not in known and now <= (q.get("timeclose") or 0) <= end:
+            if q.get("coursemodule") not in known and now <= (q.get("timeclose") or 0) <= end:
                 out.append((q["timeclose"], clean({"was": "Quiz: " + plain(q["name"]), "kurs": kn.get(q["course"]), "wann": when(q["timeclose"]),
                                                    "link": f"{moodle.url}/mod/quiz/view.php?id={q['coursemodule']}"})))
     except MoodleError as e:
@@ -276,7 +333,9 @@ async def datei_lesen(datei_id: str, ab_seite: int = 1) -> dict:
         text, hint = await asyncio.to_thread(read_file, name, raw, max(1, ab_seite))
     except (subprocess.SubprocessError, zipfile.BadZipFile, KeyError, IndexError, ValueError, OSError, ParseError, RuntimeError):
         raise MoodleError("Diese Datei konnte nicht gelesen werden. Bitte in Moodle öffnen.") from None
-    return clean({"name": name, "text": text or "(kein Text gefunden)", "hinweis": hint})
+    # In Moodle-Seiten und Buchkapiteln stecken oft Links zu Videos oder Aufgaben.
+    links = linked(decode(raw)) if name.lower().endswith((".html", ".htm")) else []
+    return clean({"name": name, "text": text or "(kein Text gefunden)", "links": links, "hinweis": hint})
 
 
 def guard(asgi, secret):

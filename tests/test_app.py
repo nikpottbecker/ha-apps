@@ -1,6 +1,8 @@
 import asyncio
+import io
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ for p in (Path(__file__).parent, Path(os.environ.get("APP_DIR", Path(__file__).p
 import client  # noqa: E402
 import reader  # noqa: E402
 import server  # noqa: E402
-from fake_moodle import FILES, Fake, sso  # noqa: E402
+from fake_moodle import FILES, NOW, Fake, sso, zipped  # noqa: E402
 
 OPTS = {"benutzername": "u", "passwort": "pw"}
 
@@ -152,3 +154,122 @@ def test_statusseite_nur_ueber_home_assistant(tmp_path):
     use(Fake(), tmp_path)
     ok = go(get(server.INGRESS))
     assert ok[0]["status"] == 200 and "verbunden" in ok[1]["body"].decode()
+
+
+def test_wartung_sperrt_anmeldung_nicht(tmp_path):
+    f = Fake()
+    use(f, tmp_path)
+    f.login_error = "sitemaintenance"
+    with pytest.raises(client.MoodleError, match="gewartet"):
+        go(server.kurse())
+    f.login_error = None
+    server.moodle.http = client.httpx.AsyncClient()
+    assert go(server.kurse())
+
+
+def test_langsamer_kurs_kostet_nicht_den_rest(tmp_path, monkeypatch):
+    f = Fake()
+    f.over["core_enrol_get_users_courses"] = [{"id": i, "fullname": f"Kurs {i}"} for i in range(6)]
+    f.slow = lambda fn, q: 3 if q.get("courseid") == "2" else 0
+    use(f, tmp_path)
+    monkeypatch.setattr(server, "left", lambda total: 1.5)
+    begin = time.monotonic()
+    r = go(server.neue_materialien())
+    assert r["anzahl"] == 5 and "1 von 6" in r["nicht_lesbar"][0] and time.monotonic() - begin < 2.8
+
+
+def test_aufgaben_ohne_status_bleiben_sichtbar(tmp_path):
+    f = Fake()
+    f.over["mod_assign_get_assignments"] = {"courses": [{"id": 1, "fullname": "Bio", "assignments": [
+        {"id": 1, "cmid": 1, "name": "A", "duedate": NOW + 10, "cutoffdate": NOW + 99},
+        {"id": 2, "cmid": 2, "name": "B", "duedate": NOW + 20, "nosubmissions": 1}]}]}
+    f.off = {"mod_assign_get_submission_status"}
+    use(f, tmp_path)
+    a, b = go(server.aufgaben())["aufgaben"]
+    assert a["abgegeben"] == "unbekannt" and a["abgabe_moeglich_bis"] and b["abgegeben"] == "keine Online-Abgabe"
+
+
+def test_verlaengerte_frist(tmp_path):
+    f = Fake()
+    f.over["mod_assign_get_submission_status"] = {"lastattempt": {"extensionduedate": NOW + 500000}}
+    use(f, tmp_path)
+    a, = go(server.aufgaben())["aufgaben"]
+    assert a["verlaengert_bis"] and a["abgegeben"] is False
+
+
+def test_quiz_id_verdeckt_kein_anderes_quiz(tmp_path):
+    f = Fake()
+    f.over["core_calendar_get_action_events_by_timesort"] = {"events": [
+        {"name": "Anderes Quiz", "timesort": NOW + 50, "modulename": "quiz", "instance": 1}]}
+    use(f, tmp_path)
+    assert "Quiz: Zellen" in [x["was"] for x in go(server.fristen())["fristen"]]
+
+
+def test_unerwartete_antwort_ist_verstaendlich(tmp_path):
+    f = Fake()
+    f.over["mod_assign_get_assignments"] = {"anders": 1}
+    use(f, tmp_path)
+    assert "unerwartet" in go(server.ueberblick())["aufgaben"]["nicht_abrufbar"]
+    f.over["core_webservice_get_site_info"] = None
+    use(f, tmp_path)
+    with pytest.raises(client.MoodleError, match="leere Antwort"):
+        go(server.status())
+
+
+def test_grosser_kurs_wird_gekuerzt(tmp_path):
+    f = Fake()
+    f.over["core_course_get_contents"] = [{"name": f"Woche {w}", "modules": [
+        {"name": f"Blatt {w}-{i}", "modname": "resource", "description": "Text " * 400, "uservisible": i != 0, "availabilityinfo": "Ab Montag",
+         "dates": [{"label": "Fällig:", "timestamp": NOW}], "contents": [f.file(f"b{i}.pdf")]} for i in range(30)]} for w in range(1, 9)]
+    use(f, tmp_path)
+
+    async def run():
+        alles = await server.kurs_inhalt(1)
+        assert "abschnitt" in alles[0]["hinweis"] and len(alles) == 9 and len(str(alles)) < 60000
+        teil, = await server.kurs_inhalt(1, "woche 3")
+        assert teil["inhalte"][0]["gesperrt"] == "Ab Montag" and teil["inhalte"][1]["dateien"][0]["datei_id"] and teil["inhalte"][1]["termine"]
+        assert "gesperrt" not in teil["inhalte"][1]
+    go(run())
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_datei_mit_abgelaufenem_token(tmp_path, status):
+    f = Fake()
+    f.file_status = status
+    use(f, tmp_path).token = "alt"
+    assert "Zwei & drei" in go(server.datei_lesen("/pluginfile.php/1/text.docx"))["text"] and f.logins == 1
+
+
+def test_moodle_seite_behaelt_links(tmp_path, monkeypatch):
+    monkeypatch.setitem(FILES, "index.html", "<p>Schau <a href='https://example.org/v'>das Video</a></p>".encode())
+    use(Fake(), tmp_path)
+    r = go(server.datei_lesen("/pluginfile.php/1/mod_page/content/index.html"))
+    assert r["text"] == "Schau das Video" and r["links"] == [{"link": "https://example.org/v"}]
+    assert server.title({"filename": "index.html", "content": "Kapitel 1"}) == "Kapitel 1" and server.title({"filename": "index.html"}) == "index.html"
+
+
+def test_word_ohne_muell():
+    xml = ("<w:p><wp:posOffset>123456</wp:posOffset><mc:Choice><w:t>Kasten</w:t></mc:Choice><mc:Fallback><w:t>Kasten</w:t></mc:Fallback>"
+           "<w:instrText xml:space='preserve'> HYPERLINK x </w:instrText><w:delText>weg</w:delText><w:t>eins</w:t><w:br/><w:t>zwei</w:t></w:p>" + "<w:t>y</w:t>" * 300)
+    t = reader.read_file("a.docx", zipped({"word/document.xml": xml}))[0]
+    assert t.startswith("Kasteneins\nzwei") and not any(x in t for x in ("123456", "HYPERLINK", "weg")) and t.count("Kasten") == 1
+
+
+@pytest.mark.parametrize("name,raw,part", [
+    ("a.txt", "Übung für Größen".encode("cp1252"), "Übung für Größen"), ("a.txt", "Übung".encode("utf-16"), "Übung"),
+    ("Arbeitsblatt", FILES["text.docx"], "Zwei & drei"), ("Blatt Nr. 3", FILES["Blatt ä #1.pdf"], "Diffusion"),
+    ("blatt.docm", FILES["text.docx"], "Zwei & drei"), ("foto", FILES["scan.png"], "Gescannte")])
+def test_seltsame_dateien(name, raw, part):
+    assert part in reader.read_file(name, raw)[0]
+
+
+def test_kaputte_und_geschuetzte_pdfs():
+    from reportlab.lib.pdfencrypt import StandardEncryption
+    from reportlab.pdfgen import canvas
+    b = io.BytesIO()
+    c = canvas.Canvas(b, encrypt=StandardEncryption("geheim"))
+    c.drawString(50, 700, "x")
+    c.save()
+    for raw, msg in ((b.getvalue(), "Passwort"), (b"%PDF-1.4 kaputt", "beschädigt"), (b"", "leer")):
+        with pytest.raises(client.MoodleError, match=msg):
+            reader.read_file("a.pdf", raw)

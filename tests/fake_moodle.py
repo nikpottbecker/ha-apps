@@ -56,6 +56,7 @@ FILES = {
 class Fake:
     def __init__(self, sub=""):
         self.calls, self.sub, self.logins, self.off = [], sub, 0, set()
+        self.over, self.login_error, self.slow, self.file_status = {}, None, lambda fn, q: 0, 200  # Störungen für einzelne Tests
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -82,16 +83,19 @@ class Fake:
         path = path[len(self.sub):]
         if path == "/login/token.php":
             self.logins += 1
+            if self.login_error:
+                return js({"error": "x", "errorcode": self.login_error})
             return js({"token": "good"} if q["password"] == "pw" else {"error": "x", "errorcode": "invalidlogin"})
         if "nologin" in path:
             return js([{"error": False, "data": {"enablemobilewebservice": 1, "typeoflogin": 1}}])
         if (q.get("wstoken") or q.get("token")) != "good":
-            return js({"exception": "e", "errorcode": "invalidtoken", "message": "bad"})
+            return (self.file_status if "pluginfile" in path else 200), *js({"exception": "e", "errorcode": "invalidtoken", "message": "bad"})[1:]
         if path.startswith("/webservice/pluginfile.php/"):
             return 200, "application/octet-stream", FILES[path.rsplit("/", 1)[-1]]
         fn = q["wsfunction"]
         self.calls.append(fn)
-        return js({"exception": "e", "errorcode": "accessexception"} if fn in self.off else self.data(fn))
+        time.sleep(self.slow(fn, q))
+        return js({"exception": "e", "errorcode": "accessexception"} if fn in self.off else self.over[fn] if fn in self.over else self.data(fn))
 
     def file(self, name, age=0):
         from urllib.parse import quote
