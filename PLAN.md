@@ -46,6 +46,8 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 - Versionen: Python-Pakete exakt fest (requirements.txt, auch Abhängigkeiten). Basis-Image fest auf python:3.13-slim-bookworm. Debian-Pakete (poppler, tesseract, antiword) bewusst ohne Versionsnummer: Debian entfernt alte Versionen bei Sicherheitsupdates, feste Nummern würden den Build nach Wochen brechen.
 - Große Excel-Dateien werden zeilenweise gelesen und nur so weit, wie der angefragte Teil reicht (400.000 Zeilen: vorher 11 s und über 1 GB RAM, jetzt unter 0,1 s). Große Word-Dateien (100 MB XML) brauchen ca. 2 s, bleiben wie sie sind.
 
+- Image-Größe 326 MB (amd64): Python-Basis ca. 150 MB, Tesseract/Poppler ca. 110 MB, Python-Pakete ca. 70 MB. Schon ohne Empfehlungen, Doku und Testordner gebaut. Weiter schrumpfen hieße Texterkennung oder Sprachen streichen: kein Nutzen.
+
 ## Blockiert / Hinweise
 
 - GitHub Actions sind auf @v4 statt auf Commit-SHA festgelegt: andere Repos (actions/checkout) darf ich in dieser Sitzung nicht abfragen, um die SHAs nachzuschlagen.
