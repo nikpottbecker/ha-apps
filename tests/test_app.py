@@ -31,11 +31,14 @@ def test_alles_auf_einmal(tmp_path, sub):
     use(f, tmp_path, moodle_url=f.url + "/login/index.php")
     r = go(server.ueberblick(3))
     assert sorted(x["name"] for x in r["neue_materialien"]["neu"]) == ["Blatt ä #1.pdf", "Die Zelle", "Lernseite Osmose", "Zellkern"]
-    a, = r["aufgaben"]["aufgaben"]
-    assert a["abgegeben"] is True and a["rueckmeldung"] == "Gut!" and a["bewertung"] == "12 / 15" and a["dateien"][0]["datei_id"]
+    fertig, offen = r["aufgaben"]["aufgaben"]
+    assert fertig["status"].startswith("erledigt") and offen["status"] == "offen" and offen["dateien"][0]["datei_id"]
+    assert [n["titel"] for n in r["ungelesene_benachrichtigungen"]] == ["Neu"]
     assert [x["was"] for x in r["fristen"]["fristen"]] == ["Quiz: Zellen", "Abgabe ist fällig"]
     assert [x["titel"] for x in r["ankuendigungen"]["ankuendigungen"]] == ["EVA"]
     assert set(f.calls) <= client.ALLOWED and f.logins == 1
+    # löst in Moodle "Rückmeldung angesehen" aus bzw. legt beim Lesen Bewertungsaspekte an
+    assert not {"mod_assign_get_submission_status", "gradereport_user_get_grade_items"} & client.ALLOWED
 
 
 def test_teil_fehlt_rest_bleibt(tmp_path):
@@ -55,7 +58,6 @@ def test_kurs_suche_bewertung(tmp_path):
         assert {"link": "https://example.org/a?b=1&c=2"} in files
         assert any(x.get("name") == "scan.png" for x in files) and not any("fremd" in str(x) for x in files)
         assert (await server.suche("bio diffusion"))["anzahl"] == 1 and (await server.suche("gibtsnicht"))["anzahl"] == 0
-        assert [x["was"] for x in await server.bewertungen(1)] == ["Test 1"]
         assert (await server.benachrichtigungen())[0]["gelesen"] is False
     go(run())
 
@@ -134,7 +136,7 @@ def test_nur_https_und_nur_erlaubtes(tmp_path, monkeypatch):
 
 def test_werkzeuge_sind_lesend():
     tools = go(server.app.list_tools())
-    assert len(tools) == 13 and all(t.annotations.readOnlyHint and t.description for t in tools)
+    assert len(tools) == 12 and all(t.annotations.readOnlyHint and t.description for t in tools)
     assert "datei_id" in next(t for t in tools if t.name == "moodle_datei_lesen").inputSchema["properties"]
 
 

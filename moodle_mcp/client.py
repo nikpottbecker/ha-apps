@@ -15,11 +15,13 @@ import httpx
 
 TZ = ZoneInfo("Europe/Berlin")
 MAX_FILE = 40 * 1024 * 1024
-# Nur diese Funktionen darf die App aufrufen. Keine davon ändert etwas in Moodle.
+# Nur diese Funktionen darf die App aufrufen. Keine davon ändert etwas in Moodle oder löst "angesehen" aus
+# (geprüft am Quellcode und am echten Moodle, siehe tests/moodle/). NICHT aufnehmen: mod_assign_get_submission_status
+# (löst feedback_viewed aus), gradereport_* (legen beim Lesen Bewertungsaspekte an) und alle *_view_*-Funktionen.
 ALLOWED = {
     "core_webservice_get_site_info", "core_enrol_get_users_courses", "core_course_get_contents",
-    "mod_assign_get_assignments", "mod_assign_get_submission_status", "mod_forum_get_forums_by_courses",
-    "mod_forum_get_forum_discussions", "mod_quiz_get_quizzes_by_courses", "gradereport_user_get_grade_items",
+    "mod_assign_get_assignments", "mod_forum_get_forums_by_courses",
+    "mod_forum_get_forum_discussions", "mod_quiz_get_quizzes_by_courses",
     "core_calendar_get_action_events_by_timesort", "message_popup_get_popup_notifications",
     "mod_glossary_get_glossaries_by_courses", "mod_glossary_get_entries_by_letter", "mod_glossary_get_entries_by_search",
 }

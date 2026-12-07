@@ -23,6 +23,9 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 
 ## Entscheidungen
 
+- WICHTIG, gefunden am echten Moodle 4.5: `mod_assign_get_submission_status` löst `\mod_assign\event\feedback_viewed` aus, sobald eine Bewertung existiert ("Rückmeldung angesehen"). `gradereport_user_get_grade_items` und `gradereport_overview_get_course_grades` legen beim Lesen fehlende Bewertungsaspekte an (`grade_item_created/updated`, mit dem Schülerkonto als Auslöser). Alle drei sind deshalb raus aus ALLOWED. Folge: Werkzeug `bewertungen` entfällt, Aufgaben zeigen keine Note mehr. Abgabestatus kommt jetzt aus dem Kalender (Moodle zeigt "Abgabe hinzufügen" nur bis zur Abgabe, geprüft in mod_assign_core_calendar_provide_event_action). Rückmeldungen erscheinen über die Benachrichtigungen, die jetzt im Überblick stehen.
+- tests/moodle/ereignisse.php prüft nach einem Testlauf, welche Ereignisse das Schülerkonto ausgelöst hat. Erlaubt: webservice_function_called, webservice_token_sent/created, user_loggedin.
+
 - Lesende Prüfung am Quellcode (Moodle 4.5.4): alle Funktionen in ALLOWED sind in services als type=read deklariert, ihr Code löst kein Ereignis aus und schreibt nichts. Glossar-Funktionen (get_glossaries_by_courses, get_entries_by_letter, get_entries_by_search) ebenso. Bewusst NICHT erlaubt: alle *_view_*-Funktionen (die lösen "angesehen" aus).
 - Downloads über webservice/pluginfile.php laufen in Moodle als AJAX_SCRIPT: require_login setzt dabei keinen "letzten Kurszugriff". Moodle protokolliert aber jeden Webservice-Aufruf (Ereignis "web service function called") und aktualisiert den Zeitpunkt der letzten Token-Nutzung. Das macht die offizielle Moodle-App genauso und lässt sich nicht vermeiden.
 - Ein falsches Passwort wird als Hash von Adresse+Benutzer+Passwort in /data/login_gesperrt.json gemerkt (das Klartext-Passwort liegt ohnehin in /data/options.json). So probiert auch ein Neustart oder Watchdog nicht erneut.

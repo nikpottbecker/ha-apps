@@ -155,7 +155,7 @@ async def status() -> dict:
 @tool
 async def ueberblick(tage: Tage = 3) -> dict:
     """Der beste Einstieg, z. B. für "Was gibt es Neues?" oder "Was muss ich machen?": neue Materialien,
-    Aufgaben mit Abgabestatus, Fristen und Ankündigungen der letzten Tage aus allen Kursen auf einmal."""
+    Aufgaben mit Status, Fristen, Ankündigungen und ungelesene Benachrichtigungen (z. B. neue Bewertungen) aus allen Kursen."""
     async def part(coro):
         try:
             return await asyncio.wait_for(coro, 24)
@@ -164,9 +164,11 @@ async def ueberblick(tage: Tage = 3) -> dict:
         except TimeoutError:
             return {"nicht_abrufbar": "Moodle war zu langsam."}
     await moodle.courses()
-    neu, auf, fri, ank = await asyncio.gather(
-        part(neue_materialien(tage, 20)), part(aufgaben(14, 7)), part(fristen(14)), part(ankuendigungen(tage)))
-    return {"neue_materialien": neu, "aufgaben": auf, "fristen": fri, "ankuendigungen": ank}
+    neu, auf, fri, ank, ben = await asyncio.gather(
+        part(neue_materialien(tage, 20)), part(aufgaben(14, 7)), part(fristen(14)), part(ankuendigungen(tage)), part(benachrichtigungen(10)))
+    if isinstance(ben, list):
+        ben = [n for n in ben if not n["gelesen"]] or "keine ungelesenen"
+    return {"neue_materialien": neu, "aufgaben": auf, "fristen": fri, "ankuendigungen": ank, "ungelesene_benachrichtigungen": ben}
 
 
 @tool
@@ -244,33 +246,41 @@ async def suche(begriff: Annotated[str, Field(description="Ein oder mehrere Wör
 @tool
 async def aufgaben(tage_voraus: Annotated[int, Field(description="Fristen bis so viele Tage voraus")] = 14,
                    tage_zurueck: Annotated[int, Field(description="Fristen bis so viele Tage zurück")] = 7) -> dict:
-    """Moodle-Aufgaben mit Text, Dateien, Frist, Abgabestatus und Rückmeldung der Lehrkraft."""
+    """Moodle-Aufgaben mit Text, Dateien, Frist und Status (offen/erledigt)."""
     now = time.time()
     lo, hi = now - days(tage_zurueck), now + days(tage_voraus)
     out = []
     for c in (await moodle.cached("mod_assign_get_assignments"))["courses"]:
         for a in c["assignments"]:
             if lo <= (a.get("duedate") or a.get("timemodified") or 0) <= hi:
-                out.append((a.get("duedate") or 9e12, a["id"], clean({
+                out.append((a.get("duedate") or 9e12, a["cmid"], clean({
                     "kurs": plain(c["fullname"]), "name": plain(a["name"]), "frist": when(a.get("duedate")),
                     "text": about(a.get("intro"), 3000),
                     "dateien": files_of(a.get("introattachments")) + linked(a.get("intro")),
                     "link": f"{moodle.url}/mod/assign/view.php?id={a['cmid']}"})))
     out.sort(key=lambda x: x[:2])
-
-    async def state(x):
-        item = x[2]
-        try:
-            s = await moodle.call("mod_assign_get_submission_status", assignid=x[1])
-        except MoodleError:
-            return item | {"abgegeben": "unbekannt"}
-        last, fb = s.get("lastattempt") or {}, s.get("feedback") or {}
-        subs = [last.get("submission") or {}, last.get("teamsubmission") or {}]
-        item["abgegeben"] = any(y.get("status") == "submitted" for y in subs)
-        note = " ".join(plain(e.get("text")) for p in fb.get("plugins") or [] for e in p.get("editorfields") or [])
-        return item | clean({"bewertung": plain(fb.get("gradefordisplay")), "rueckmeldung": note[:2000]})
-    done, _ = await pool(state, out[:25])
-    return {"aufgaben": done, "weitere_nicht_gezeigt": max(0, len(out) - 25)}
+    all_, out = out, out[:25]
+    # Abgabestatus aus dem Kalender: Moodle zeigt "Abgabe hinzufügen" nur, solange nichts abgegeben ist.
+    # (mod_assign_get_submission_status wäre genauer, löst aber in Moodle "Rückmeldung angesehen" aus,
+    # und die Bewertungsberichte legen beim Lesen Bewertungsaspekte an. Beides ist hier tabu.)
+    cal = await moodle.cached("core_calendar_get_action_events_by_timesort", timesortfrom=int(lo) // 300 * 300,
+                              timesortto=int(hi) // 300 * 300 + 300, limitnum=50)
+    events = {}  # nach Kursmodul-ID, aus dem Link des Termins (instance ist je nach Version mal cmid, mal Aufgaben-ID)
+    for e in cal.get("events") or []:
+        m = re.search(r"[?&]id=(\d+)", e.get("url") or "")
+        if e.get("modulename") == "assign" and m:
+            events[int(m[1])] = e
+    complete = len(cal.get("events") or []) < 50
+    done = []
+    for due, cmid, item in out:
+        if cmid in events:
+            act = events[cmid].get("action") or {}
+            item["status"] = "offen" if act.get("actionable", True) else "offen, Abgabe in Moodle gerade nicht möglich"
+        elif complete and lo <= due <= hi:
+            item["status"] = "erledigt (abgegeben oder als erledigt markiert)"
+        done.append(item)
+    return clean({"aufgaben": done, "weitere_nicht_gezeigt": max(0, len(all_) - 25),
+                  "hinweis": "Bewertungen und Rückmeldungen der Lehrkraft stehen in moodle_benachrichtigungen."})
 
 
 @tool
@@ -331,19 +341,11 @@ async def glossar(kurs_id: KursId, begriff: Annotated[str, Field(description="Op
 
 @tool
 async def benachrichtigungen(anzahl: Annotated[int, Field(description="Wie viele")] = 15) -> list[dict]:
-    """Die letzten Moodle-Benachrichtigungen. Sie werden dabei nicht als gelesen markiert."""
+    """Die letzten Moodle-Benachrichtigungen, z. B. neue Bewertungen und Rückmeldungen zu Abgaben, Forenbeiträge, Termine.
+    Sie werden dabei nicht als gelesen markiert."""
     d = await moodle.call("message_popup_get_popup_notifications", useridto=0, newestfirst=1, limit=max(1, min(anzahl, 50)), offset=0)
     return [clean({"titel": plain(n.get("subject")), "text": about(n.get("smallmessage") or n.get("text"), 600),
                    "wann": when(n.get("timecreated")), "link": n.get("contexturl")}) | {"gelesen": bool(n.get("read"))} for n in d["notifications"]]
-
-
-@tool
-async def bewertungen(kurs_id: KursId) -> list[dict]:
-    """Eigene Punkte und Rückmeldungen in einem Kurs, soweit die Lehrkraft sie in Moodle freigibt."""
-    d = await moodle.call("gradereport_user_get_grade_items", courseid=kurs_id, userid=(await moodle.me())["userid"])
-    return [clean({"was": plain(g.get("itemname")) or "Gesamt", "bewertung": plain(g.get("gradeformatted")), "maximal": g.get("grademax"),
-                   "rueckmeldung": about(g.get("feedback"))})
-            for u in d["usergrades"] for g in u["gradeitems"] if plain(g.get("gradeformatted")) not in ("", "-") or g.get("feedback")]
 
 
 @tool

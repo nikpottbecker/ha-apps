@@ -166,18 +166,20 @@ class Fake:
             "mod_glossary_get_entries_by_search": {"count": 1, "entries": [{"concept": "Osmose", "definition": "<p>Durch eine Membran.</p>"}]},
             "mod_assign_get_assignments": {"courses": [{"id": 1, "fullname": "Bio", "assignments": [
                 {"id": 3, "cmid": 4, "name": "Abgabe", "duedate": NOW + 90000, "timemodified": NOW, "intro": "<p>Mach das</p>", "introattachments": [self.file("text.docx")]},
-                {"id": 8, "cmid": 9, "name": "Uralt", "duedate": NOW - 9000000, "timemodified": 0, "intro": ""}]}]},
-            "mod_assign_get_submission_status": {"lastattempt": {"submission": {"status": "submitted"}},
-                                                 "feedback": {"gradefordisplay": "12&nbsp;/ 15", "plugins": [{"editorfields": [{"text": "<p>Gut!</p>"}]}]}},
+                {"id": 8, "cmid": 9, "name": "Uralt", "duedate": NOW - 9000000, "timemodified": 0, "intro": ""},
+                {"id": 5, "cmid": 6, "name": "Steckbrief", "duedate": NOW - 90000, "intro": "<p>Fertig</p>"}]}]},
             "core_calendar_get_action_events_by_timesort": {"events": [
-                {"name": "Abgabe ist fällig", "timesort": NOW + 90000, "course": {"fullname": "Bio"}, "modulename": "assign", "instance": 4, "url": "https://x"}]},
+                {"name": "Abgabe ist fällig", "timesort": NOW + 90000, "course": {"fullname": "Bio"}, "modulename": "assign", "instance": 3,
+                 "url": f"{self.url}/mod/assign/view.php?id=4", "action": {"name": "Abgabe hinzufügen", "actionable": True}}]},
             "mod_quiz_get_quizzes_by_courses": {"quizzes": [{"id": 1, "coursemodule": 77, "course": 1, "name": "Zellen", "timeclose": NOW + 3600}]},
             "mod_forum_get_forums_by_courses": [{"id": 1, "course": 1, "type": "news"}, {"id": 2, "course": 1, "type": "general"}],
             "mod_forum_get_forum_discussions": {"discussions": [
                 {"name": "EVA", "userfullname": "Frau Test", "created": NOW - 60, "modified": NOW - 60, "message": "<p>Macht S. 80</p>"},
                 {"name": "Alt", "created": 1, "modified": 1, "message": ""}]},
             "message_popup_get_popup_notifications": {"notifications": [{"subject": "Neu", "smallmessage": "Da", "timecreated": NOW, "read": False}]},
-            "gradereport_user_get_grade_items": {"usergrades": [{"gradeitems": [{"itemname": "Test 1", "gradeformatted": "9,00", "grademax": 10}, {"itemname": "leer", "gradeformatted": "-"}]}]},
+            "gradereport_user_get_grade_items": {"usergrades": [{"gradeitems": [
+                {"itemname": "Test 1", "gradeformatted": "9,00", "grademax": 10}, {"itemname": "leer", "gradeformatted": "-"},
+                {"itemname": "Steckbrief", "itemmodule": "assign", "iteminstance": 5, "gradeformatted": "12,00", "grademax": 15, "feedback": "<p>Gut!</p>"}]}]},
         }[fn]
 
 
