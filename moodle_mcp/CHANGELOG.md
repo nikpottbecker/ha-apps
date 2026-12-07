@@ -4,6 +4,7 @@
 
 - Wartungsmodus, Serverfehler und kurze Ausfälle sperren die App nicht mehr, kein Neustart nötig
 - Falsches Passwort: auch nach einem Neustart kein neuer Versuch, bis du die Zugangsdaten änderst
+- Abgelaufener Token (Moodle-Standard nach 12 Wochen): die App meldet sich selbst neu an statt "Schnittstelle aus" zu melden
 - Klare Meldungen bei falscher Adresse, Zertifikatsfehler, abgeschalteter Schnittstelle und abgelaufenem Token
 - Statusseite für Handy, hell und dunkel, mit Hilfe zu jedem Fehler
 - Neu: Glossare lesen. Seiten und Buchkapitel heißen wie in Moodle, Kapitel in der richtigen Reihenfolge

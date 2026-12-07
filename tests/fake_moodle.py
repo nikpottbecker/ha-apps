@@ -121,6 +121,8 @@ class Fake:
             return js({"token": "good"} if q["password"] == "pw" else {"error": "x", "errorcode": "invalidlogin"})
         if "nologin" in path:
             return js([{"error": False, "data": {"enablemobilewebservice": 1, "typeoflogin": 1}}])
+        if (q.get("wstoken") or q.get("token")) == "abgelaufen":  # so meldet Moodle einen abgelaufenen Token
+            return js({"exception": "webservice_access_exception", "errorcode": "accessexception", "message": "Access control exception"})
         if (q.get("wstoken") or q.get("token")) != "good":
             return js({"exception": "e", "errorcode": "invalidtoken", "message": "bad"})
         if path.startswith("/webservice/pluginfile.php/"):

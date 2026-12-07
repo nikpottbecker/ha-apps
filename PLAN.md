@@ -23,6 +23,8 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 - Statusseite: Handy, hell und dunkel, eigene Hilfe je Fehler, SSO-Anleitung.
 - Sicherheit: Token nur im POST-Body, Downloads nur vom eingestellten Host ohne Weiterleitung, Fehler und Logs ohne Token oder Passwort, alle Pakete fest versioniert.
 
+- Fund im Review: Ein abgelaufener Token (tokenduration, Standard 12 Wochen) liefert in Moodle `accessexception`, nicht `invalidtoken` (webservice/lib.php). Die App meldet sich dann einmal neu an, höchstens einmal pro Stunde, auch beim Download. Am echten Moodle 4.5 geprüft (validuntil in der DB auf vergangen gesetzt).
+
 ## Entscheidungen
 
 - Basis bleibt python:3.13-slim-bookworm statt trixie: antiword und die Tesseract-Sprachpakete sind dort sicher verfügbar und getestet.

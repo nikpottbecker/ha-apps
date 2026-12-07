@@ -112,6 +112,34 @@ def test_abgelaufener_token_wird_erneuert(tmp_path):
     assert oct((tmp_path / "token.json").stat().st_mode)[-3:] == "600"
 
 
+def test_nach_12_wochen_abgelaufener_token(tmp_path):
+    f = Fake()
+    m = use(f, tmp_path)
+    m.token = "abgelaufen"  # Moodle meldet das als accessexception, nicht als invalidtoken
+    assert go(server.kurse())[0]["name"] == "Bio & EF" and f.logins == 1
+    datei = go(server.neue_materialien(30))["neu"][0]["datei_id"]
+    m.token, m.renewed = "abgelaufen", -1e9  # 12 Wochen später, diesmal beim Download
+    assert go(server.datei_lesen(datei))["text"] and f.logins == 2
+
+
+def test_fehlende_freigabe_nicht_dauernd_anmelden(tmp_path):
+    f = Fake()
+    f.mode = "kein_rest"
+    m = use(f, tmp_path)
+    for _ in range(3):
+        with pytest.raises(client.MoodleError, match="Schnittstelle"):
+            go(m.me(fresh=True))
+    assert f.logins == 1
+
+
+def test_sso_token_abgelaufen(tmp_path):
+    f = Fake()
+    use(f, tmp_path, benutzername="", passwort="", token=sso("abgelaufen"))
+    with pytest.raises(client.MoodleError, match="abgelaufen"):
+        go(server.status())
+    assert f.logins == 0
+
+
 def test_sso_link(tmp_path):
     f = Fake()
     use(f, tmp_path, benutzername="", passwort="", token=sso("good"))

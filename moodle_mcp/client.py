@@ -32,6 +32,8 @@ class MoodleError(Exception):
 
 
 WARTUNG = "Moodle ist gerade im Wartungsmodus. Bitte später nochmal versuchen, die App muss dafür nicht neu starten."
+OFF_OR_EXPIRED = ("Moodle lehnt den Token ab: Entweder ist er abgelaufen (bitte neuen Token-Link holen und eintragen) "
+                  "oder die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert.")
 OFF = "Die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert. Nur die Schule kann das ändern."
 # Antworten von login/token.php, die sich nicht von allein ändern. Danach kein neuer Versuch mit denselben Daten.
 LOGIN = {
@@ -127,7 +129,7 @@ class Moodle:
         self.password = opts.get("passwort") or ""
         self.fixed = self.token = parse_token(opts.get("token"))
         self.blocked = self.info = None
-        self.lock, self.memo = asyncio.Lock(), {}
+        self.lock, self.memo, self.renewed = asyncio.Lock(), {}, -1e9
         self.http = httpx.AsyncClient(timeout=15, follow_redirects=False, limits=httpx.Limits(max_connections=6))
         self.cache = data / "token.json"
         if not self.token and self.cache.exists():
@@ -190,8 +192,20 @@ class Moodle:
                 private_write(self.lockfile, json.dumps({"fp": self.fingerprint, "grund": self.blocked}))
                 raise MoodleError(self.blocked)
             self.lockfile.unlink(missing_ok=True)
-            self.token = d["token"]
+            self.token, self.renewed = d["token"], time.monotonic()
             private_write(self.cache, json.dumps({"url": self.entered, "user": self.user, "token": self.token}))
+
+    async def renew(self, used, code):
+        """Neuer Token nach invalidtoken oder accessexception. Ein abgelaufener Token (Moodle-Standard: 12 Wochen)
+        meldet sich als accessexception, genau wie eine fehlende Freigabe. Deshalb neu anmelden, aber höchstens
+        einmal pro Stunde (sonst bei fehlender Freigabe bei jedem Aufruf eine neue Anmeldung)."""
+        if code == "invalidtoken":
+            await self.login(used)
+            return True
+        if code != "accessexception" or self.fixed or time.monotonic() - self.renewed < 3600:
+            return False
+        await self.login(used)
+        return self.token != used
 
     async def call(self, fn, **args):
         if fn not in ALLOWED:
@@ -206,15 +220,14 @@ class Moodle:
                 "moodlewssettingfilter": filters, **args})
             if isinstance(d, dict) and d.get("exception"):
                 code = d.get("errorcode")
-                if code == "invalidtoken" and relogin:
+                if relogin and await self.renew(used, code):
                     relogin = False
-                    await self.login(used)
                     continue
                 if code == "ex_unabletolock" and filters == "1":  # Moodle-Filter hängen: einmal ohne Filter versuchen
                     filters = "0"
                     continue
                 if code == "accessexception" and fn == "core_webservice_get_site_info":
-                    raise MoodleError(OFF)
+                    raise MoodleError(OFF_OR_EXPIRED if self.fixed else OFF)
                 if code in CALL:
                     raise MoodleError(CALL[code])
                 raise MoodleError(f"Moodle-Fehler: {code}: {plain(d.get('message'))[:200]}")
@@ -282,8 +295,8 @@ class Moodle:
             except httpx.HTTPError as e:
                 raise MoodleError(f"Download fehlgeschlagen ({type(e).__name__}).") from None
             if "json" in kind and b'"errorcode"' in buf[:3000]:
-                if b"invalidtoken" in buf and not attempt:
-                    await self.login(used)
+                code = "invalidtoken" if b"invalidtoken" in buf else "accessexception" if b"accessexception" in buf else ""
+                if not attempt and await self.renew(used, code):
                     continue
                 raise MoodleError("Moodle erlaubt den Zugriff auf diese Datei nicht.")
             return bytes(buf)
