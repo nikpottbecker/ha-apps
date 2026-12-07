@@ -1,6 +1,7 @@
 """Zugriff auf Moodle über die offizielle App-Schnittstelle. Nur lesend."""
 import asyncio
 import base64
+import hashlib
 import html
 import json
 import os
@@ -25,6 +26,30 @@ ALLOWED = {
 
 class MoodleError(Exception):
     """Fehler mit verständlicher Meldung (enthält nie Zugangsdaten)."""
+
+
+WARTUNG = "Moodle ist gerade im Wartungsmodus. Bitte später nochmal versuchen, die App muss dafür nicht neu starten."
+OFF = "Die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert. Nur die Schule kann das ändern."
+# Antworten von login/token.php, die sich nicht von allein ändern. Danach kein neuer Versuch mit denselben Daten.
+LOGIN = {
+    "invalidlogin": "Benutzername oder Passwort falsch, oder die Anmeldung geht nur über eine andere Seite (SSO).",
+    "enablewsdescription": OFF, "servicenotavailable": OFF, "servicerequireslogin": OFF,
+    "sitepolicynotagreed": "Bitte zuerst im Browser bei Moodle anmelden und den Richtlinien zustimmen.",
+    "forcepasswordchangenotice": "Bitte zuerst im Browser bei Moodle anmelden und das Passwort ändern.",
+    "passwordisexpired": "Das Moodle-Passwort ist abgelaufen. Bitte im Browser ein neues setzen.",
+    "restoredaccountresetpassword": "Bitte zuerst im Browser bei Moodle das Passwort zurücksetzen.",
+    "usernotfullysetup": "Bitte zuerst im Browser bei Moodle anmelden und das Profil vervollständigen.",
+    "cannotcreatetoken": "Die Schule erlaubt diesem Konto keinen Zugang über die Moodle-App.",
+}
+# Antworten auf Abfragen, die sich nur im Browser oder durch die Schule beheben lassen.
+CALL = {
+    "accessexception": "Diese Abfrage ist in eurem Moodle nicht freigegeben.",
+    "invalidrecord": "Das gibt es in Moodle nicht (mehr), oder du hast keinen Zugriff darauf.",
+    "requireloginerror": "Kein Zugriff auf diesen Kurs.", "coursehidden": "Dieser Kurs ist gerade verborgen.",
+    "sitemaintenance": WARTUNG, "servicenotavailable": OFF, "enablewsdescription": OFF,
+    "sitepolicynotagreed": LOGIN["sitepolicynotagreed"], "usernotfullysetup": LOGIN["usernotfullysetup"],
+    "forcepasswordchangenotice": LOGIN["forcepasswordchangenotice"],
+}
 
 
 def private_write(path, text):
@@ -57,6 +82,34 @@ def parse_token(value):
     return value
 
 
+NOT_MOODLE = "Unter dieser Adresse antwortet kein Moodle. Bitte die Adresse prüfen, mit der du Moodle im Browser öffnest."
+
+
+def unreachable(url, e):
+    host = urlsplit(url).netloc
+    if "CERTIFICATE" in str(e).upper():
+        return f"Das Sicherheitszertifikat von {host} ist ungültig. Die App verbindet sich deshalb nicht."
+    return f"{host} ist nicht erreichbar. Tippfehler in der Adresse, oder ist das Internet weg?"
+
+
+def check_status(r, url):
+    if r.is_redirect:
+        host = urlsplit(urljoin(url, r.headers.get("location", ""))).netloc
+        raise MoodleError(f"Moodle leitet weiter auf {host}. Bitte die genaue Adresse eintragen, mit der du Moodle im Browser öffnest.")
+    if r.status_code == 503:
+        raise MoodleError(WARTUNG)
+    if r.status_code in (404, 410):
+        raise MoodleError(NOT_MOODLE)
+    if r.status_code in (401, 403):
+        raise MoodleError(f"Moodle verweigert den Zugriff (Status {r.status_code}). Eventuell sperrt die Schule Zugriffe von außen.")
+    if r.status_code == 429:
+        raise MoodleError("Moodle bremst gerade zu viele Anfragen. Bitte in einer Minute nochmal versuchen.")
+    if r.status_code >= 500:
+        raise MoodleError(f"Moodle hat gerade einen Serverfehler (Status {r.status_code}). Bitte später nochmal versuchen.")
+    if r.status_code != 200:
+        raise MoodleError(f"Moodle antwortet mit Status {r.status_code}. Stimmt die Adresse?")
+
+
 class Moodle:
     def __init__(self, opts, data):
         url = (opts.get("moodle_url") or "").strip().rstrip("/")
@@ -82,23 +135,30 @@ class Moodle:
             except (ValueError, KeyError):
                 pass
         self.entered = url
+        self.lockfile = data / "login_gesperrt.json"
+        self.fingerprint = hashlib.sha256(f"{url}\0{self.user}\0{self.password}".encode()).hexdigest()
+        if not self.fixed and self.lockfile.exists():
+            try:
+                lock = json.loads(self.lockfile.read_text())
+                if lock.get("fp") == self.fingerprint:
+                    self.blocked = lock["grund"]
+            except (ValueError, KeyError):
+                pass
 
     async def post(self, path, **kw):
         if not self.url:
             raise MoodleError("In der App-Konfiguration fehlt die Moodle-Adresse.")
         try:
             r = await self.http.post(self.url + path, **kw)
+        except httpx.TimeoutException:
+            raise MoodleError("Moodle antwortet nicht rechtzeitig. Bitte gleich nochmal versuchen.") from None
         except (httpx.HTTPError, httpx.InvalidURL) as e:
-            raise MoodleError(f"Moodle ist nicht erreichbar ({type(e).__name__}).") from None
-        if r.is_redirect:
-            host = urlsplit(urljoin(self.url, r.headers.get("location", ""))).netloc
-            raise MoodleError(f"Moodle leitet weiter auf {host}. Bitte die genaue Adresse eintragen.")
-        if r.status_code != 200:
-            raise MoodleError(f"Moodle antwortet mit Status {r.status_code}. Stimmt die Adresse?")
+            raise MoodleError(unreachable(self.url, e)) from None
+        check_status(r, self.url)
         try:
             return r.json()
         except ValueError:
-            raise MoodleError("Unerwartete Antwort. Stimmt die Moodle-Adresse?") from None
+            raise MoodleError(NOT_MOODLE) from None
 
     async def login(self, old):
         async with self.lock:
@@ -113,16 +173,20 @@ class Moodle:
                 raise MoodleError("In der App-Konfiguration fehlen Moodle-Adresse, Benutzername oder Passwort.")
             d = await self.post("/login/token.php", data={
                 "username": self.user, "password": self.password, "service": "moodle_mobile_app"})
-            if not isinstance(d, dict) or not d.get("token"):
-                code = str(d.get("errorcode") or "") if isinstance(d, dict) else ""
-                off = "Die Schule hat die Schnittstelle für die Moodle-App nicht aktiviert."
-                self.blocked = {
-                    "invalidlogin": "Benutzername oder Passwort falsch, oder die Anmeldung geht nur über eine andere Seite (SSO).",
-                    "enablewsdescription": off, "servicenotavailable": off,
-                    "sitepolicynotagreed": "Bitte zuerst im Browser den Moodle-Richtlinien zustimmen.",
-                    "forcepasswordchangenotice": "Bitte zuerst im Browser das Moodle-Passwort ändern.",
-                }.get(code, f"Anmeldung abgelehnt ({code or 'unbekannt'}).") + " Danach App neu starten."
+            if not isinstance(d, dict):
+                raise MoodleError(NOT_MOODLE)
+            if not d.get("token"):
+                code = str(d.get("errorcode") or "")
+                if code == "sitemaintenance":
+                    raise MoodleError(WARTUNG)
+                if code not in LOGIN and not code:
+                    raise MoodleError(NOT_MOODLE)
+                # Kein zweiter Versuch mit denselben Daten, auch nicht nach einem Neustart: schützt vor Kontosperre.
+                self.blocked = LOGIN.get(code, f"Moodle lehnt die Anmeldung ab ({code[:40]}).") + \
+                    " Ich versuche es erst wieder, wenn du Benutzername oder Passwort in der App-Konfiguration änderst."
+                private_write(self.lockfile, json.dumps({"fp": self.fingerprint, "grund": self.blocked}))
                 raise MoodleError(self.blocked)
+            self.lockfile.unlink(missing_ok=True)
             self.token = d["token"]
             private_write(self.cache, json.dumps({"url": self.entered, "user": self.user, "token": self.token}))
 
@@ -141,8 +205,8 @@ class Moodle:
                 if code == "invalidtoken" and not attempt:
                     await self.login(used)
                     continue
-                if code in ("accessexception", "invalidrecord"):
-                    raise MoodleError("Diese Abfrage ist in eurem Moodle nicht freigegeben.")
+                if code in CALL:
+                    raise MoodleError(CALL[code])
                 raise MoodleError(f"Moodle-Fehler: {code}: {plain(d.get('message'))[:200]}")
             return d
 

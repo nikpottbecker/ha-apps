@@ -55,7 +55,7 @@ FILES = {
 
 class Fake:
     def __init__(self, sub=""):
-        self.calls, self.sub, self.logins, self.off = [], sub, 0, set()
+        self.calls, self.sub, self.logins, self.off, self.mode = [], sub, 0, set(), ""
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -80,6 +80,17 @@ class Fake:
         if not path.startswith(self.sub + "/") or path.startswith("/weg"):
             return 303, "text/html", b""
         path = path[len(self.sub):]
+        if self.mode == "wartung":  # Wartung per Kommandozeile: Moodle liefert nur eine HTML-Seite mit 503
+            return 503, "text/html", b"<h1>Wartungsmodus</h1>"
+        if self.mode == "kaputt":
+            return 500, "text/html", b"Fehler"
+        if self.mode == "kein_moodle":
+            return 404, "text/html", b"<h1>Not found</h1>"
+        if self.mode == "html":
+            return 200, "text/html", b"<html>Willkommen auf unserer Schulseite</html>"
+        if self.mode == "wartung_ws":  # Wartung über die Moodle-Oberfläche
+            return js({"exception": "moodle_exception", "errorcode": "sitemaintenance", "message": "Wartung"}
+                      if "token.php" not in path else {"error": "Wartung", "errorcode": "sitemaintenance"})
         if path == "/login/token.php":
             self.logins += 1
             return js({"token": "good"} if q["password"] == "pw" else {"error": "x", "errorcode": "invalidlogin"})

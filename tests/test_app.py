@@ -152,3 +152,43 @@ def test_statusseite_nur_ueber_home_assistant(tmp_path):
     use(Fake(), tmp_path)
     ok = go(get(server.INGRESS))
     assert ok[0]["status"] == 200 and "verbunden" in ok[1]["body"].decode()
+
+
+@pytest.mark.parametrize("mode,text", [("wartung", "Wartung"), ("wartung_ws", "Wartung"), ("kaputt", "Serverfehler")])
+def test_wartung_sperrt_nicht(tmp_path, mode, text):
+    f = Fake()
+    f.mode = mode
+    use(f, tmp_path)
+    with pytest.raises(client.MoodleError, match=text):
+        go(server.kurse())
+    f.mode = ""  # Wartung vorbei: ohne Neustart weiter
+    assert go(server.kurse())[0]["name"] == "Bio & EF"
+
+
+@pytest.mark.parametrize("mode,text", [("kein_moodle", "kein Moodle"), ("html", "kein Moodle")])
+def test_falsche_adresse(tmp_path, mode, text):
+    f = Fake()
+    f.mode = mode
+    use(f, tmp_path)
+    with pytest.raises(client.MoodleError, match=text):
+        go(server.kurse())
+
+
+def test_falsches_passwort_auch_nach_neustart_kein_versuch(tmp_path):
+    f = Fake()
+    use(f, tmp_path, passwort="geheim123")
+    with pytest.raises(client.MoodleError, match="falsch"):
+        go(server.kurse())
+    use(f, tmp_path, passwort="geheim123")  # App neu gestartet, Passwort gleich
+    with pytest.raises(client.MoodleError, match="falsch"):
+        go(server.kurse())
+    assert f.logins == 1
+    assert "geheim123" not in (tmp_path / "login_gesperrt.json").read_text()
+    use(f, tmp_path)  # Passwort korrigiert
+    assert go(server.kurse()) and f.logins == 2
+
+
+def test_nicht_erreichbar(tmp_path):
+    m = client.Moodle({**OPTS, "moodle_url": "http://127.0.0.1:1"}, tmp_path)
+    with pytest.raises(client.MoodleError, match="nicht erreichbar"):
+        go(m.me())
