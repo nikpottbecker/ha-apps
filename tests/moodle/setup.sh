@@ -7,6 +7,8 @@ for i in $(seq 120); do
   sleep 5
 done
 docker compose exec -T moodle php /tmp/m/setup.php
-docker compose exec -T moodle sh -c 'chown -R daemon:daemon /bitnami/moodledata'
 FNS=$(python3 -c "import ast, re; s = open('../../moodle_mcp/client.py').read(); print(' '.join(sorted(ast.literal_eval(re.search(r'ALLOWED = (\{.*?\})', s, re.S)[1]))))")
-docker compose exec -T moodle php /tmp/m/pruefen.php $FNS
+docker compose exec -T moodle php /tmp/m/pruefen.php $FNS || bad=1
+# Die PHP-Aufrufe liefen als root: Cache-Dateien wieder dem Webserver geben.
+docker compose exec -T moodle sh -c 'chown -R daemon:daemon /bitnami/moodledata'
+exit ${bad:-0}
