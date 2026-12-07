@@ -8,6 +8,7 @@
 - Große Kurse lassen sich abschnittsweise abrufen, gesperrte Inhalte und Termine stehen dabei
 - Word: keine doppelten Textfelder, kein gelöschter Text und keine Positionszahlen mehr
 - Umlaute in Windows-Textdateien, Dateien ohne Endung, Links in Moodle-Seiten
+- Liest RTF, Fußnoten in Word und einzelne Dateien aus ZIPs; leere Excel-Zellen verschieben nichts mehr
 - Klare Meldungen bei geschützten, beschädigten und leeren Dateien
 - Englische Übersetzung der Einstellungen
 

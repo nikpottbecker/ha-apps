@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from client import MoodleError, plain
+from client import MAX_FILE, MoodleError, plain
 
 MAX_TEXT, PDF_PAGES, OCR_PAGES, BUDGET = 30000, 15, 3, 9
 OFFICE = ("docx", "pptx", "xlsx", "odt", "odp", "ods")
@@ -44,6 +44,8 @@ def kind(name, raw):
         for part, real in (("word/document.xml", "docx"), ("ppt/presentation.xml", "pptx"), ("xl/workbook.xml", "xlsx")):
             if part in names:
                 return real
+    if raw.startswith(b"{\\rtf"):  # auch .doc ist manchmal in Wahrheit RTF
+        return "rtf"
     if not ext or ext in IMAGES:
         for magic, real in ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif")):
             if raw.startswith(magic):
@@ -96,6 +98,61 @@ def pdf(raw, start):
         return "\n".join(out), f"Weiter mit ab_seite={done + 1}." if done < pages else None
 
 
+def rtf(raw):
+    """Text aus RTF. Schriftarten, Farben, Bilder und andere Zusatzgruppen fallen weg."""
+    out, stack, skip, uc, drop = [], [], False, 1, 0
+    for m in re.finditer(r"\\'([0-9a-fA-F]{2})|\\([a-z]+)(-?\d+)? ?|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n])", raw.decode("latin-1")):
+        hexa, word, num, sign, brace, char = m.groups()
+        if brace == "{":
+            stack.append((skip, uc))
+            drop = 0
+        elif brace:
+            skip, uc = stack.pop() if stack else (False, 1)
+            drop = 0
+        elif word:
+            if word in ("fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "fldinst", "listtable", "listoverridetable", "themedata", "header", "footer"):
+                skip = True
+            elif word == "uc":
+                uc = int(num or 1)
+            elif word == "u" and num:
+                if not skip:
+                    out.append(chr(int(num) % 65536))
+                drop = uc
+            elif not skip:
+                out.append({"par": "\n", "line": "\n", "row": "\n", "tab": "\t", "cell": " | ", "endash": "–", "emdash": "—", "bullet": "•",
+                            "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”"}.get(word, ""))
+        elif sign == "*":
+            skip = True
+        elif hexa or char or sign:
+            if drop:  # Ersatzzeichen nach \\u für alte Programme
+                drop -= 1
+            elif not skip:
+                out.append(bytes.fromhex(hexa).decode("cp1252", "replace") if hexa else char or {"~": " ", "_": "-", "\n": "\n", "-": ""}.get(sign, sign))
+    # Zeichen außerhalb der Grundebene (z. B. Emojis) kommen als zwei Hälften.
+    text = "".join(out).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return re.sub(r"\n\s*\n+", "\n", text).strip()
+
+
+def column(ref):
+    """Spaltennummer aus einer Zelladresse, C5 ist 3."""
+    n = 0
+    for c in re.match(r"[A-Z]*", ref or "")[0]:
+        n = n * 26 + ord(c) - 64
+    return n
+
+
+def unzip(raw, name):
+    """Holt eine Datei aus einem ZIP, nur im Arbeitsspeicher."""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        if name not in z.namelist():
+            raise MoodleError("Diese Datei ist nicht im ZIP. Den Namen genau so angeben, wie er in der Liste steht.")
+        with z.open(name) as f:
+            data = f.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise MoodleError("Die Datei im ZIP ist größer als 40 MB.")
+    return data
+
+
 def sheet(z):
     def local(e):
         return e.tag.rsplit("}", 1)[-1]
@@ -111,6 +168,7 @@ def sheet(z):
         for row in (e for e in ElementTree.fromstring(z.read(name)).iter() if local(e) == "row"):
             cells = []
             for c in (e for e in row if local(e) == "c"):
+                cells += [""] * min(50, column(c.get("r")) - 1 - len(cells))  # leere Zellen fehlen in der Datei
                 v = next((x.text or "" for x in c if local(x) == "v"), "")
                 cells.append(shared[int(v)] if c.get("t") == "s" and v else texts(c) if c.get("t") == "inlineStr" else v)
             if any(cells):
@@ -128,7 +186,7 @@ def office(raw, ext):
             names = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                            key=lambda n: int(re.findall(r"\d+", n)[-1]))
         else:
-            names = ["word/document.xml"] if ext == "docx" else ["content.xml"]
+            names = [n for n in ("word/document.xml", "word/footnotes.xml") if n != "word/footnotes.xml" or n in z.namelist()] if ext == "docx" else ["content.xml"]
         parts = []
         for i, n in enumerate(names, 1):
             xml = z.read(n).decode("utf-8", "replace")
@@ -175,6 +233,8 @@ def read_file(name, raw, start=1):
             f.write(raw)
             f.flush()
             text = run("antiword", "-m", "UTF-8.txt", f.name)
+    elif ext == "rtf":
+        text = rtf(raw)
     elif ext in IMAGES:
         text = "(per Texterkennung)\n" + image(raw, ext)
     elif ext in ("html", "htm"):
@@ -183,7 +243,7 @@ def read_file(name, raw, start=1):
         text = decode(raw)
     elif ext == "zip":
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            text = "Das ZIP enthält:\n" + "\n".join(z.namelist()[:200])
+            text = "Das ZIP enthält (lesen mit im_zip):\n" + "\n".join([n for n in z.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/")][:200])
     else:
         raise MoodleError(f"Dateien {'vom Typ .' + ext if ext else 'ohne Endung'} kann ich nicht lesen. Bitte in Moodle öffnen.")
     part = text[(start - 1) * MAX_TEXT:start * MAX_TEXT]

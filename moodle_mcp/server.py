@@ -22,7 +22,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from client import Moodle, MoodleError, plain, private_write, when
-from reader import decode, read_file
+from reader import decode, read_file, unzip
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT, WEB_PORT = int(os.environ.get("PORT", "8099")), int(os.environ.get("WEB_PORT", "8098"))
@@ -324,12 +324,15 @@ async def bewertungen(kurs_id: int) -> list[dict]:
 
 
 @tool
-async def datei_lesen(datei_id: str, ab_seite: int = 1) -> dict:
-    """Liest den Text eines Arbeitsblatts (PDF, Word, PowerPoint, Excel, OpenOffice, Bild, Moodle-Seite).
+async def datei_lesen(datei_id: str, ab_seite: int = 1, im_zip: str = "") -> dict:
+    """Liest den Text eines Arbeitsblatts (PDF, Word, RTF, PowerPoint, Excel, OpenOffice, Bild, Moodle-Seite).
+    Bei einem ZIP kommt zuerst die Liste, dann mit im_zip eine Datei daraus.
     datei_id kommt aus den anderen Werkzeugen. Zeichnungen und Diagramme sind nicht sichtbar."""
     raw = await moodle.download(datei_id)
     name = datei_id.rsplit("/", 1)[-1]
     try:
+        if im_zip:
+            raw, name = await asyncio.to_thread(unzip, raw, im_zip), im_zip.rsplit("/", 1)[-1]
         text, hint = await asyncio.to_thread(read_file, name, raw, max(1, ab_seite))
     except (subprocess.SubprocessError, zipfile.BadZipFile, KeyError, IndexError, ValueError, OSError, ParseError, RuntimeError):
         raise MoodleError("Diese Datei konnte nicht gelesen werden. Bitte in Moodle öffnen.") from None

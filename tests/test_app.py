@@ -273,3 +273,30 @@ def test_kaputte_und_geschuetzte_pdfs():
     for raw, msg in ((b.getvalue(), "Passwort"), (b"%PDF-1.4 kaputt", "beschädigt"), (b"", "leer")):
         with pytest.raises(client.MoodleError, match=msg):
             reader.read_file("a.pdf", raw)
+
+
+def test_rtf():
+    raw = (rb"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator Word;}\uc1 \'dcbung f\u252?r alle\par Zeile {\b zwei}"
+           rb"\tab \{x\}\par \u-10179?\u-8704?{\pict 89504e47}}")
+    for name in ("a.rtf", "alt.doc"):
+        assert reader.read_file(name, raw)[0] == "Übung für alle\nZeile zwei\t{x}\n\U0001f600"
+
+
+def test_excel_leere_zellen_und_word_fussnoten():
+    assert "\n |  | 7" in reader.read_file("tabelle.xlsx", FILES["tabelle.xlsx"])[0]
+    raw = zipped({"word/document.xml": "<w:p><w:t>Text</w:t></w:p>", "word/footnotes.xml": "<w:p><w:t>Fußnote</w:t></w:p>"})
+    assert reader.read_file("a.docx", raw)[0] == "Text\nFußnote"
+
+
+def test_datei_im_zip(tmp_path, monkeypatch):
+    monkeypatch.setitem(FILES, "alles.zip", zipped({"Woche 1/": "", "Woche 1/text.docx": FILES["text.docx"], "__MACOSX/x": "", "boese.txt": "ok"}))
+    use(Fake(), tmp_path)
+
+    async def run():
+        t = (await server.datei_lesen("/pluginfile.php/1/alles.zip"))["text"]
+        assert t.splitlines()[1:] == ["Woche 1/text.docx", "boese.txt"]
+        r = await server.datei_lesen("/pluginfile.php/1/alles.zip", im_zip="Woche 1/text.docx")
+        assert r["name"] == "text.docx" and "Zwei & drei" in r["text"]
+        with pytest.raises(client.MoodleError, match="nicht im ZIP"):
+            await server.datei_lesen("/pluginfile.php/1/alles.zip", im_zip="../../etc/passwd")
+    go(run())

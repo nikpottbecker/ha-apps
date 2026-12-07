@@ -49,7 +49,7 @@ FILES = {
     "bild.docx": zipped({"word/document.xml": "<w:p></w:p>", "word/media/a.png": picture()}),
     "folien.pptx": zipped({f"ppt/slides/slide{i}.xml": f"<a:p><a:t>Folie Nummer {i} {'x' * 300}</a:t></a:p>" for i in (1, 2, 10)}),
     "tabelle.xlsx": zipped({"xl/sharedStrings.xml": "<s xmlns='u'><si><t>Wort</t></si></s>",
-                            "xl/worksheets/sheet1.xml": "<w xmlns='u'><row><c t='s'><v>0</v></c><c><v>42</v></c></row></w>"}),
+                            "xl/worksheets/sheet1.xml": "<w xmlns='u'><row><c t='s'><v>0</v></c><c><v>42</v></c></row><row><c r='C2'><v>7</v></c></row></w>"}),
 }
 
 
