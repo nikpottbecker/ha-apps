@@ -46,6 +46,11 @@ def tool(fn):
             return await asyncio.wait_for(fn(*a, **k), 27)
         except TimeoutError:
             raise MoodleError("Moodle antwortet gerade zu langsam. Bitte gleich nochmal versuchen.") from None
+        except MoodleError:
+            raise
+        except Exception as e:  # unerwartete Antwort von Moodle: keine Interna nach außen
+            print(f"Fehler in {fn.__name__}: {type(e).__name__}")
+            raise MoodleError("Moodle hat unerwartet geantwortet. Bitte später nochmal versuchen.") from None
     app.tool(name="moodle_" + fn.__name__, annotations=ToolAnnotations(
         readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True))(wrapped)
     return fn
@@ -127,8 +132,9 @@ async def names():
     return {c["id"]: plain(c["fullname"]) for c in await moodle.courses()}
 
 
-async def pool(fn, items, n=4):
-    """Führt fn für alle aus. Gibt (Ergebnisse, Fehlertexte) zurück, ein Fehler stoppt nicht den Rest."""
+async def pool(fn, items, n=6, limit=18):
+    """Führt fn für alle aus. Gibt (Ergebnisse, Fehlertexte) zurück. Ein Fehler stoppt nicht den Rest,
+    und was nach `limit` Sekunden nicht da ist, fehlt eben (mit Hinweis) statt dass alles abbricht."""
     sem = asyncio.Semaphore(n)
 
     async def one(x):
@@ -137,8 +143,17 @@ async def pool(fn, items, n=4):
                 return await fn(x), None
             except MoodleError as e:
                 return None, str(e)
-    res = await asyncio.gather(*(one(x) for x in items))
-    return [r for r, e in res if e is None], sorted({e for _, e in res if e})
+    tasks = [asyncio.ensure_future(one(x)) for x in items]
+    if not tasks:
+        return [], []
+    done, late = await asyncio.wait(tasks, timeout=limit)
+    for t in late:
+        t.cancel()
+    res = [t.result() for t in tasks if t in done]
+    errors = sorted({e for _, e in res if e})
+    if late:
+        errors.append(f"{len(late)} von {len(tasks)} Abfragen waren zu langsam und fehlen. Gleich nochmal versuchen geht schneller.")
+    return [r for r, e in res if e is None], errors
 
 
 async def contents(course):

@@ -128,7 +128,7 @@ class Moodle:
         self.fixed = self.token = parse_token(opts.get("token"))
         self.blocked = self.info = None
         self.lock, self.memo = asyncio.Lock(), {}
-        self.http = httpx.AsyncClient(timeout=15, follow_redirects=False, limits=httpx.Limits(max_connections=4))
+        self.http = httpx.AsyncClient(timeout=15, follow_redirects=False, limits=httpx.Limits(max_connections=6))
         self.cache = data / "token.json"
         if not self.token and self.cache.exists():
             try:

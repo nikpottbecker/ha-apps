@@ -287,3 +287,24 @@ def test_health_ohne_moodle(tmp_path):
     use(f, tmp_path)
     r = go(get("10.1.2.3", "/health"))
     assert r[0]["status"] == 200 and r[1]["body"] == b"ok" and f.logins == 0
+
+
+def test_langsame_kurse_fehlen_nur(tmp_path):
+    async def run():
+        async def slow(x):
+            await asyncio.sleep(5 if x == 2 else 0)
+            return x
+        res, errors = await server.pool(slow, [1, 2, 3], limit=0.5)
+        assert res == [1, 3] and "1 von 3" in errors[0]
+    go(run())
+
+
+def test_unerwartete_antwort_ohne_interna(tmp_path):
+    f = Fake()
+    use(f, tmp_path)
+    f.off = set()
+    tools = {t.name: t for t in server.app._tool_manager.list_tools()}
+    server.moodle.memo[("mod_assign_get_assignments", ())] = (1e18, {"kaputt": True})
+    with pytest.raises(Exception) as e:
+        go(tools["moodle_aufgaben"].run({}))
+    assert "unerwartet" in str(e.value) and "KeyError" not in str(e.value)
