@@ -344,3 +344,22 @@ def test_bild_ohne_text_sagt_das():
     b = io.BytesIO()
     Image.new("L", (800, 600), 255).save(b, "PNG")
     assert "Kein Text erkannt" in reader.read_file("leer.png", b.getvalue())[0]
+
+
+def test_riesige_tabelle_schnell_und_in_teilen():
+    import io
+    import time
+    import zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", '<workbook xmlns="x"><sheets><sheet name="Daten"/></sheets></workbook>')
+        z.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="x"><sheetData>' + "".join(
+            f'<row r="{r}"><c r="A{r}"><v>{r}</v></c><c r="C{r}" t="inlineStr"><is><t>Zeile {r}</t></is></c></row>'
+            for r in range(1, 200001)) + "</sheetData></worksheet>")
+    start = time.monotonic()
+    text, hint = reader.read_file("gross.xlsx", b.getvalue())
+    assert time.monotonic() - start < 2 and "Tabelle Daten" in text and "1 |  | Zeile 1" in text and "ab_seite=2" in hint
+    text, hint = reader.read_file("gross.xlsx", b.getvalue(), start=3)
+    assert "Zeile" in text and "ab_seite=4" in hint
+    with pytest.raises(reader.OutOfTime):
+        reader.read_file("gross.xlsx", b.getvalue(), start=500, deadline=time.monotonic() + 0.2)

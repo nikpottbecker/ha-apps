@@ -134,24 +134,31 @@ def col(ref):
     return n - 1
 
 
-def sheet(z):
+def sheet(z, limit, deadline):
+    """Tabellen zeilenweise lesen (große Excel-Dateien brauchen sonst viel Speicher und Zeit). Hört auf, sobald
+    `limit` Zeichen da sind oder die Zeit knapp wird."""
     def local(e):
         return e.tag.rsplit("}", 1)[-1]
 
     def texts(e):
         return "".join(x.text or "" for x in e.iter() if local(x) == "t")
-    shared = []
-    if "xl/sharedStrings.xml" in z.namelist():
-        shared = [texts(e) for e in ElementTree.fromstring(z.read("xl/sharedStrings.xml"))]
+
+    def each(name, tag):
+        with z.open(name) as f:
+            for _, e in ElementTree.iterparse(f):
+                if local(e) == tag:
+                    yield e
+                    e.clear()
+    shared = [texts(e) for e in each("xl/sharedStrings.xml", "si")] if "xl/sharedStrings.xml" in z.namelist() else []
     titles = []
     if "xl/workbook.xml" in z.namelist():
         titles = [e.get("name") for e in ElementTree.fromstring(z.read("xl/workbook.xml")).iter() if local(e) == "sheet"]
     names = sorted((n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)),
                    key=lambda n: int(re.findall(r"\d+", n)[-1]))
-    out = []
+    out, size = [], 0
     for i, name in enumerate(names):
         out.append(f"--- Tabelle {titles[i] if len(titles) == len(names) else i + 1} ---")
-        for row in (e for e in ElementTree.fromstring(z.read(name)).iter() if local(e) == "row"):
+        for n, row in enumerate(each(name, "row")):
             cells = []
             for c in (e for e in row if local(e) == "c"):
                 v = next((x.text or "" for x in c if local(x) == "v"), "")
@@ -161,6 +168,13 @@ def sheet(z):
                 cells.append(v)
             if any(cells):
                 out.append(" | ".join(cells).rstrip(" |"))
+                size += len(out[-1]) + 1
+            if size > limit:
+                return "\n".join(out)
+            if n % 500 == 0 and time.monotonic() > deadline:
+                if size <= limit - MAX_TEXT:
+                    raise OutOfTime
+                return "\n".join(out) + "\n(Die Tabelle ist sehr groß. Den Rest bitte in Moodle ansehen.)"
     return "\n".join(out)
 
 
@@ -172,12 +186,12 @@ def word_xml(xml):
     return re.sub(r"</w:tc>", " | ", xml)
 
 
-def office(raw, ext, deadline):
+def office(raw, ext, deadline, limit=10**9):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         if sum(i.file_size for i in z.infolist()) > 150 * 1024 * 1024:
             raise MoodleError("Der Inhalt der Datei ist zu groß.")
         if ext.startswith("xls"):
-            return sheet(z)
+            return sheet(z, limit, deadline)
         if ext.startswith("ppt"):
             names = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                            key=lambda n: int(re.findall(r"\d+", n)[-1]))
@@ -266,7 +280,7 @@ def read_file(name, raw, start=1, deadline=None):
         return pdf(raw, start, deadline)
     if ext in OFFICE:
         try:
-            text = office(raw, ext, deadline)
+            text = office(raw, ext, deadline, start * MAX_TEXT + 1)
         except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, EOFError):
             raise MoodleError(BROKEN) from None
     elif ext == "doc":
