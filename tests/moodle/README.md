@@ -4,7 +4,7 @@ Nur für Tests auf dem eigenen Rechner oder in GitHub Actions. Alle Namen und Da
 
 ```sh
 cd tests/moodle
-MOODLE_VERSION=4.5 docker compose up -d          # 4.1, 4.5 oder 5.0
+MOODLE_VERSION=4.5 docker compose up -d          # 4.1 bis 4.5 oder 5.0
 ./setup.sh                                       # wartet auf Moodle, legt Testdaten an, prüft die erlaubten Funktionen
 MOODLE_TEST_URL=http://localhost:8045 python -m pytest ../test_echtes_moodle.py
 docker compose down -v

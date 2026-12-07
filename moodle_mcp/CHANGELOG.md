@@ -14,7 +14,7 @@
 - Healthcheck, englische Übersetzung, Icon, alle Pakete fest versioniert
 - Streng lesend: Bewertungen entfernt, weil Moodle beim Abruf Einträge anlegt oder Rückmeldungen als gesehen markiert. Status kommt jetzt aus dem Kalender, Rückmeldungen aus den Benachrichtigungen
 - Viele Kurse: was rechtzeitig da ist, wird gezeigt
-- Getestet gegen ein echtes Moodle 4.1 und 4.5
+- Getestet gegen echte Moodle-Versionen 4.1, 4.2, 4.3, 4.4, 4.5 und 5.0
 
 ## 1.1.0
 

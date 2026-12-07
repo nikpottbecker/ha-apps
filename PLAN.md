@@ -15,7 +15,7 @@ Arbeitsbranch `claude-code` (von `main`). Schleife: Punkt nehmen, Test, umsetzen
 - Seiten heißen wie die Seite, Buchkapitel wie das Kapitel in Buchreihenfolge. Neues Werkzeug moodle_glossar.
 - Fund im Echttest: moodlewssettingfilter=1 kann ex_unabletolock liefern. Dann einmal ohne Filter. Fehlende REST-Freigabe meldet jetzt "Schnittstelle nicht aktiviert" statt "Abfrage nicht freigegeben".
 
-- Moodle 4.1, 4.5 und 5.0: GitHub Actions startet je ein echtes Moodle, legt Testkurse an, prüft alle Werkzeuge im fertigen App-Image und danach, dass nur erlaubte Ereignisse entstanden sind. Alle grün.
+- Moodle 4.1, 4.2, 4.3, 4.4, 4.5 und 5.0: GitHub Actions startet je ein echtes Moodle, legt Testkurse an, prüft alle Werkzeuge im fertigen App-Image und danach, dass nur erlaubte Ereignisse entstanden sind. Alle grün.
 - Quellcode-Prüfung (tests/moodle/pruefen.php) läuft in CI für jede Version mit.
 - 30 Kurse: höchstens 6 Abfragen gleichzeitig, nach 18 s wird gezeigt, was da ist, mit Hinweis auf fehlende Kurse.
 - Unerwartete Fehler: Meldung ohne interne Details, im Log nur der Fehlertyp.
