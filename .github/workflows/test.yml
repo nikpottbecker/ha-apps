@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        moodle: ["4.1", "4.5"]
+        moodle: ["4.1", "4.5", "5.0"]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
