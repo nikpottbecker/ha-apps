@@ -28,3 +28,33 @@ jobs:
           docker logs probe
           test "$(docker inspect -f '{{.State.Running}}' probe)" = true
           test "$(docker inspect -f '{{.State.Health.Status}}' probe)" = healthy
+  echtes-moodle:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        moodle: ["4.1", "4.5"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MOODLE_VERSION: ${{ matrix.moodle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test-Moodle starten
+        working-directory: tests/moodle
+        run: docker compose up -d
+      - name: App bauen
+        run: docker build -t app moodle_mcp
+      - name: Testdaten anlegen und erlaubte Funktionen am Quellcode prüfen
+        run: tests/moodle/setup.sh
+      - name: App gegen das Test-Moodle
+        run: |
+          docker run --rm --network host -e APP_DIR=/app -e MOODLE_TEST_URL=http://localhost:8045 -v "$PWD/tests:/tests:ro" app sh -c \
+          "pip install -q pytest==9.1.1 && python -m pytest -q -p no:cacheprovider /tests/test_echtes_moodle.py"
+      - name: Nichts als gesehen markiert, nichts angelegt
+        working-directory: tests/moodle
+        run: docker compose exec -T moodle php /tmp/m/ereignisse.php
+      - name: Aufräumen
+        if: always()
+        working-directory: tests/moodle
+        run: docker compose down -v

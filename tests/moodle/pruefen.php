@@ -2,10 +2,12 @@
 // Prüft am Moodle-Quellcode, dass jede erlaubte Funktion nur liest. Aufruf: php pruefen.php funktion1 funktion2 ...
 define('CLI_SCRIPT', true);
 require('/bitnami/moodle/config.php');
+require_once($CFG->libdir . '/externallib.php');
+$api = class_exists('\\core_external\\external_api') ? '\\core_external\\external_api' : 'external_api';  // vor Moodle 4.2
 $bad = 0;
 foreach (array_slice($argv, 1) as $fn) {
     try {
-        $info = \core_external\external_api::external_function_info($fn);
+        $info = $api::external_function_info($fn);
     } catch (Throwable $e) {
         echo "FEHLT $fn\n";
         $bad++;
