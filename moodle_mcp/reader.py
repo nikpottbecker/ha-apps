@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 
 from client import MAX_FILE, MoodleError, plain
 
-MAX_TEXT, PDF_PAGES, OCR_PAGES, BUDGET = 30000, 15, 3, 9
+MAX_TEXT, PDF_PAGES, OCR_PAGES, BUDGET, OCR_TIME = 30000, 15, 3, 9, 17
 OFFICE = ("docx", "pptx", "xlsx", "odt", "odp", "ods")
 IMAGES = ("png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif")
 
@@ -53,8 +53,13 @@ def kind(name, raw):
     return ext
 
 
-def ocr(path, timeout=9):
+def ocr(path, timeout=OCR_TIME):
     return run("tesseract", str(path), "-", "-l", "deu+eng+spa", "--psm", "1", timeout=timeout).strip()
+
+
+def rest(begin):
+    """Zeit für die nächste Texterkennung. Auf kleinen Rechnern braucht schon eine Seite lange."""
+    return max(3, OCR_TIME - (time.monotonic() - begin))
 
 
 def pdfinfo(path):
@@ -88,7 +93,7 @@ def pdf(raw, start):
                 scans += 1
                 try:
                     run("pdftoppm", "-scale-to", "2000", "-gray", "-png", "-singlefile", "-f", str(n), "-l", str(n), p, t + "/s", timeout=7)
-                    text = "(per Texterkennung)\n" + (ocr(t + "/s.png") or text)
+                    text = "(per Texterkennung)\n" + (ocr(t + "/s.png", rest(begin)) or text)
                 except (subprocess.SubprocessError, OSError):
                     text = text or "(Seite nicht lesbar, bitte in Moodle ansehen)"
             if out and sum(map(len, out)) + len(text) > MAX_TEXT:
@@ -206,17 +211,17 @@ def office(raw, ext):
             for i in pics[:OCR_PAGES]:
                 if i.filename.rsplit(".", 1)[-1].lower() in IMAGES and time.monotonic() - begin < BUDGET:
                     try:
-                        text += "\n(Bild, per Texterkennung)\n" + image(z.read(i), i.filename.rsplit(".", 1)[-1])
+                        text += "\n(Bild, per Texterkennung)\n" + image(z.read(i), i.filename.rsplit(".", 1)[-1], rest(begin))
                     except subprocess.SubprocessError:
                         pass
         return text
 
 
-def image(raw, ext):
+def image(raw, ext, timeout=OCR_TIME):
     with tempfile.NamedTemporaryFile(suffix="." + ext.lower()) as f:
         f.write(raw)
         f.flush()
-        return ocr(f.name)
+        return ocr(f.name, timeout)
 
 
 def read_file(name, raw, start=1):
@@ -236,7 +241,10 @@ def read_file(name, raw, start=1):
     elif ext == "rtf":
         text = rtf(raw)
     elif ext in IMAGES:
-        text = "(per Texterkennung)\n" + image(raw, ext)
+        try:
+            text = "(per Texterkennung)\n" + image(raw, ext)
+        except subprocess.TimeoutExpired:
+            raise MoodleError("Die Texterkennung hat für dieses Bild zu lange gebraucht. Bitte in Moodle ansehen.") from None
     elif ext in ("html", "htm"):
         text = plain(decode(raw))
     elif ext in ("txt", "csv", "md"):

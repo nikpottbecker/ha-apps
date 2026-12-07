@@ -300,3 +300,22 @@ def test_datei_im_zip(tmp_path, monkeypatch):
         with pytest.raises(client.MoodleError, match="nicht im ZIP"):
             await server.datei_lesen("/pluginfile.php/1/alles.zip", im_zip="../../etc/passwd")
     go(run())
+
+
+def test_gleiche_abfrage_nur_einmal_und_laedt_weiter(tmp_path):
+    f = Fake()
+    f.slow = lambda fn, q: 0.5 if fn == "core_course_get_contents" else 0
+    m = use(f, tmp_path)
+
+    async def run():
+        await m.courses()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(m.cached("core_course_get_contents", courseid=1), 0.1)
+        await asyncio.gather(*(m.cached("core_course_get_contents", courseid=1) for _ in range(3)))
+        assert f.calls.count("core_course_get_contents") == 1 and not m.running
+        f.off = {"mod_quiz_get_quizzes_by_courses"}
+        for _ in range(2):  # Fehler werden nicht gemerkt
+            with pytest.raises(client.MoodleError):
+                await m.cached("mod_quiz_get_quizzes_by_courses")
+        assert f.calls.count("mod_quiz_get_quizzes_by_courses") == 2
+    go(run())

@@ -7,4 +7,18 @@
 
 Die App liest nur. Sie gibt nichts ab, schreibt nichts und markiert nichts als gelesen.
 Nach einer falschen Anmeldung versucht sie es erst nach einem Neustart wieder, damit dein Konto nicht gesperrt wird.
+
+## Wenn etwas nicht klappt
+
+| Meldung | Was hilft |
+| --- | --- |
+| Benutzername oder Passwort falsch | Im Browser testen, Konfiguration korrigieren, App neu starten. Meldet sich deine Schule über eine andere Seite an (SSO), zeigt die Statusseite den Weg mit Token. |
+| Die Schule hat die Schnittstelle nicht aktiviert | Das kann nur die Moodle-Verwaltung der Schule ändern. |
+| Moodle leitet weiter auf ... | Die genannte Adresse eintragen. |
+| Moodle wird gewartet oder ist überlastet | Später nochmal versuchen, kein Neustart nötig. |
+| Abfragen waren zu langsam und fehlen hier | Gleich nochmal fragen, die App lädt im Hintergrund weiter. |
+| Das PDF ist geschützt oder beschädigt | In Moodle öffnen. |
+
+## Zugangsdaten
+
 Das Passwort steht in den App-Einstellungen. Administratoren und Backups von Home Assistant enthalten es.

@@ -3,6 +3,8 @@
 ## 1.2.0
 
 - Langsames Moodle: Was rechtzeitig da ist, wird gezeigt, statt dass alles abbricht
+- Langsame Abfragen laden im Hintergrund weiter und sind beim nächsten Versuch da
+- Texterkennung hat auf kleinen Rechnern mehr Zeit
 - Nach einer Moodle-Wartung ist kein Neustart der App mehr nötig
 - Aufgaben zeigen verlängerte Fristen, den letzten Abgabetermin und ob es überhaupt eine Online-Abgabe gibt
 - Große Kurse lassen sich abschnittsweise abrufen, gesperrte Inhalte und Termine stehen dabei

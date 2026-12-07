@@ -355,8 +355,11 @@ def guard(asgi, secret):
 
 async def page():
     try:
-        i = await moodle.me(fresh=True)
-        ok, lines = True, [f"Angemeldet als {i.get('fullname')}", str(i.get("sitename")), f"{len(await moodle.courses())} Kurse gefunden"]
+        async with asyncio.timeout(25):
+            i = await moodle.me(fresh=True)
+            ok, lines = True, [f"Angemeldet als {i.get('fullname')}", str(i.get("sitename")), f"{len(await moodle.courses())} Kurse gefunden"]
+    except TimeoutError:
+        ok, lines = False, ["Moodle antwortet gerade zu langsam. Bitte die Seite gleich neu laden."]
     except MoodleError as e:
         ok, lines = False, [str(e)]
     body = "".join(f"<p>{html.escape(x)}</p>" for x in lines)

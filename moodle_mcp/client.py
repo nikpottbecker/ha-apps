@@ -86,10 +86,10 @@ class Moodle:
         self.password = opts.get("passwort") or ""
         self.fixed = self.token = parse_token(opts.get("token"))
         self.blocked = self.info = None
-        self.lock, self.memo = asyncio.Lock(), {}
+        self.lock, self.memo, self.running = asyncio.Lock(), {}, {}
         self.http = httpx.AsyncClient(
             # Große Kurse brauchen lange. Auf eine freie Verbindung zu warten ist kein Fehler (pool=None).
-            timeout=httpx.Timeout(24, connect=10, pool=None), follow_redirects=False, limits=httpx.Limits(max_connections=4))
+            timeout=httpx.Timeout(45, connect=10, pool=None), follow_redirects=False, limits=httpx.Limits(max_connections=4))
         self.cache = data / "token.json"
         if not self.token and self.cache.exists():
             try:
@@ -170,6 +170,14 @@ class Moodle:
         hit = self.memo.get(key)
         if hit and time.monotonic() - hit[0] < 300:
             return hit[1]
+        task = self.running.get(key)
+        if not task:
+            task = self.running[key] = asyncio.create_task(self.fetch(key, fn, args))
+            task.add_done_callback(lambda t: (self.running.pop(key, None), t.cancelled() or t.exception()))
+        # Gleiche Abfragen laufen nur einmal. Bricht der Aufrufer ab, lädt sie weiter und ist beim nächsten Versuch da.
+        return await asyncio.shield(task)
+
+    async def fetch(self, key, fn, args):
         value = await self.call(fn, **args)
         if len(self.memo) > 300:
             self.memo.clear()
