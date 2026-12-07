@@ -19,5 +19,5 @@ jobs:
       - name: App starten
         run: |
           mkdir d && echo '{"moodle_url":""}' > d/options.json
-          docker run -d --name a -v "$PWD/d:/data" app && sleep 6
-          docker logs a && test "$(docker inspect -f '{{.State.Running}}' a)" = true
+          docker run -d --name probe -v "$PWD/d:/data" app && sleep 6
+          docker logs probe && test "$(docker inspect -f '{{.State.Running}}' probe)" = true
