@@ -11,7 +11,9 @@
 - Dateien: gedrehte Scans, Handyfotos, HEIC, Passwort-PDFs, beschädigte Dateien, Dateien ohne Endung, RTF, Fußnoten in Word, leere Zellen in Excel
 - Jeder Aufruf bleibt sicher unter dem Zeitlimit von Home Assistant, lange Dateien kommen in Teilen
 - Healthcheck, englische Übersetzung, Icon, alle Pakete fest versioniert
-- Getestet gegen ein echtes Moodle 4.5
+- Streng lesend: Bewertungen entfernt, weil Moodle beim Abruf Einträge anlegt oder Rückmeldungen als gesehen markiert. Status kommt jetzt aus dem Kalender, Rückmeldungen aus den Benachrichtigungen
+- Viele Kurse: was rechtzeitig da ist, wird gezeigt
+- Getestet gegen ein echtes Moodle 4.1 und 4.5
 
 ## 1.1.0
 

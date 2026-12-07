@@ -15,10 +15,10 @@ Wenn du dich bei Moodle mit einem Knopf wie „Mit … anmelden“ einloggst, kl
 
 ## Was Claude damit kann
 
-- Überblick: neue Materialien, Aufgaben mit Abgabestatus und Rückmeldung, Fristen, Ankündigungen
+- Überblick: neue Materialien, Aufgaben mit Status (offen oder erledigt), Fristen, Ankündigungen
 - Kursinhalte: Abschnitte, Seiten, Bücher, Verzeichnisse, Links, Textfelder, Glossare
 - Dateien lesen: PDF (auch Scans), Word, PowerPoint, Excel, OpenOffice, RTF, Fotos (auch HEIC vom iPhone)
-- Suche über alle Kurse, Bewertungen, Benachrichtigungen
+- Suche über alle Kurse, Benachrichtigungen (darin auch Rückmeldungen zu Abgaben)
 
 Lange Dateien kommen in Teilen. Zeichnungen und Diagramme kann die App nicht beschreiben.
 
