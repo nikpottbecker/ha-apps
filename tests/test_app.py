@@ -138,16 +138,17 @@ def test_werkzeuge_sind_lesend():
     assert "datei_id" in next(t for t in tools if t.name == "moodle_datei_lesen").inputSchema["properties"]
 
 
+async def get(ip, path="/"):
+    out = []
+
+    async def send(m):
+        out.append(m)
+    await server.web({"type": "http", "client": (ip, 1), "path": path}, None, send)
+    return out
+
+
 def test_statusseite_nur_ueber_home_assistant(tmp_path):
     use(Fake(), tmp_path)
-
-    async def get(ip):
-        out = []
-
-        async def send(m):
-            out.append(m)
-        await server.web({"type": "http", "client": (ip, 1)}, None, send)
-        return out
     assert go(get("10.0.0.9"))[0]["status"] == 403
     use(Fake(), tmp_path)
     ok = go(get(server.INGRESS))
@@ -265,3 +266,22 @@ def test_kurs_abschnitte_und_gesperrtes(tmp_path):
         with pytest.raises(client.MoodleError, match="Keinen Abschnitt"):
             await server.kurs_inhalt(1, "Ferien")
     go(run())
+
+
+@pytest.mark.parametrize("opts,mode,text", [
+    ({"passwort": "geheim123"}, "", "Passwort falsch"), ({}, "wartung", "später nochmal"), ({}, "kein_rest", "nur die Schule"),
+    ({}, "kein_moodle", "Adresse bis vor"), ({"benutzername": "", "passwort": ""}, "", "Konfiguration"),
+    ({"benutzername": "", "passwort": "", "token": sso("alt")}, "", "moodlemobile://token=")])
+def test_statusseite_hilft_bei_jedem_fehler(tmp_path, opts, mode, text):
+    f = Fake()
+    f.mode = mode
+    use(f, tmp_path, **opts)
+    page = go(get(server.INGRESS))[1]["body"].decode()
+    assert "Noch nicht verbunden" in page and text in page and "geheim123" not in page and "prefers-color-scheme:dark" in page
+
+
+def test_health_ohne_moodle(tmp_path):
+    f = Fake()
+    use(f, tmp_path)
+    r = go(get("10.1.2.3", "/health"))
+    assert r[0]["status"] == 200 and r[1]["body"] == b"ok" and f.logins == 0

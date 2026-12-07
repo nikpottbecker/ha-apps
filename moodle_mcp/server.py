@@ -28,6 +28,7 @@ from reader import OutOfTime, read_file
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT, WEB_PORT = int(os.environ.get("PORT", "8099")), int(os.environ.get("WEB_PORT", "8098"))
 INGRESS = os.environ.get("INGRESS_IP", "172.30.32.2")
+VERSION = os.environ.get("APP_VERSION", "")
 moodle: Moodle = None
 app = FastMCP(
     "Moodle", stateless_http=True, json_response=True, log_level="WARNING",
@@ -378,30 +379,94 @@ def guard(asgi, secret):
     return wrapped
 
 
+SSO_HELP = ("<p>Viele Schulen melden über eine andere Seite an (SSO, z. B. „Mit … anmelden“). Dann klappt es nur mit einem Token:</p><ol>"
+            "<li>Öffne am PC <a href='{link}' target='_blank' rel='noreferrer'>diesen Link</a> und melde dich an.</li>"
+            "<li>Der Browser will danach einen Link öffnen, der mit <code>moodlemobile://token=</code> beginnt. "
+            "Abbrechen, aber den Link kopieren (Firefox und Chrome zeigen ihn in der Fehlermeldung oder unter F12 &gt; Konsole).</li>"
+            "<li>Den ganzen Link in der App-Konfiguration in das Feld <b>Token</b> einfügen, speichern, App neu starten.</li></ol>"
+            "<p>Der Link ist wie ein Passwort: nirgends sonst einfügen.</p>")
+HELP = [  # (Textstück der Fehlermeldung, Hilfe als HTML)
+    ("App-Konfiguration fehl", "<ol><li>Oben auf <b>Konfiguration</b> tippen.</li><li>Moodle-Adresse, Benutzername und Passwort eintragen "
+     "(oder bei SSO nur Adresse und Token).</li><li>Speichern und die App neu starten.</li></ol>"),
+    ("leitet weiter", "<p>Öffne Moodle im Browser, melde dich an und kopiere die Adresse bis vor <code>/my</code> oder <code>/login</code>. "
+     "Genau diese in die Konfiguration eintragen.</p>"),
+    ("kein Moodle", "<p>Öffne Moodle im Browser und kopiere die Adresse bis vor <code>/my</code> oder <code>/login</code>. "
+     "Genau diese in die Konfiguration eintragen.</p>"),
+    ("https://", "<p>Die Adresse muss so aussehen: <code>https://schule.example.de</code>. Am einfachsten aus der Adresszeile des Browsers "
+     "kopieren, wenn Moodle offen ist.</p>"),
+    ("Zertifikat", "<p>Die Verbindung wäre nicht sicher. Stimmt die Adresse genau? Sonst die Schule fragen.</p>"),
+    ("Passwort falsch", "<p>Prüfe Benutzername und Passwort, indem du dich im Browser bei Moodle anmeldest. "
+     "Danach die richtigen Daten in die Konfiguration eintragen und speichern. Die App versucht es absichtlich nur einmal, "
+     "damit dein Konto nicht gesperrt wird.</p>" + "{sso}"),
+    ("Token", "{sso}"),
+    ("im Browser", "<p>Melde dich einmal im Browser bei Moodle an und erledige, was Moodle dort verlangt. Danach die App neu starten.</p>"),
+    ("Schnittstelle", "<p>Die Schule muss in Moodle „Mobile App“ bzw. „Webservices für mobile Geräte“ einschalten. "
+     "Das kannst nur die Schule (Moodle-Administration) ändern.</p>"),
+    ("keinen Zugang über die Moodle-App", "<p>Die Schule muss deinem Konto die Moodle-App erlauben.</p>"),
+    ("Wartung", "<p>Einfach später nochmal versuchen. Die App muss nicht neu gestartet werden.</p>"),
+    ("Serverfehler", "<p>Ein Problem bei Moodle. Einfach später nochmal versuchen.</p>"),
+    ("nicht rechtzeitig", "<p>Moodle ist gerade langsam. Einfach gleich nochmal versuchen.</p>"),
+    ("bremst", "<p>Moodle bremst gerade. In ein paar Minuten nochmal versuchen.</p>"),
+    ("nicht erreichbar", "<p>Tippfehler in der Adresse? Hat Home Assistant Internet? Zum Test die Adresse im Browser öffnen.</p>"),
+    ("verweigert", "<p>Manche Schulen sperren Zugriffe von außerhalb. Dann bitte die Schule fragen.</p>"),
+]
+
+
+def help_for(msg, sso):
+    for key, text in HELP:
+        if key in msg:
+            return text.replace("{sso}", sso)
+    return "<p>Details stehen im <b>Protokoll</b> der App.</p>"
+
+
+CSS = (":root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mute:#5b6470;--ok:#1a7f37;--warn:#b35900;--line:#d9dde3}"
+       "@media(prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b1f24;--fg:#e8eaed;--mute:#a0a8b3;--ok:#4cc26a;--warn:#ffa94d;--line:#2d333b}}"
+       "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
+       "main{max-width:600px;margin:auto;padding:20px 16px 40px}h1{font-size:24px;margin:8px 0 16px}h2{font-size:18px;margin:0 0 8px}"
+       ".card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:0 0 14px;overflow-wrap:anywhere}"
+       ".ok{color:var(--ok)}.warn{color:var(--warn)}.mute{color:var(--mute);font-size:15px}a{color:inherit}"
+       "code{background:var(--line);padding:1px 5px;border-radius:5px;font-size:15px}ol{padding-left:22px}li{margin:4px 0}")
+
+
 async def page():
     try:
         i = await moodle.me(fresh=True)
-        ok, lines = True, [f"Angemeldet als {i.get('fullname')}", str(i.get("sitename")), f"{len(await moodle.courses())} Kurse gefunden"]
+        n = len(await moodle.courses())
+        ok, lines = True, [f"Angemeldet als <b>{html.escape(str(i.get('fullname')))}</b>", html.escape(str(i.get("sitename"))),
+                           f"{n} Kurse gefunden", f"Moodle {html.escape(str(i.get('release') or '').split(' ')[0])}"]
+        body = "<div class='card'>" + "<br>".join(lines) + "</div>"
+        body += ("<div class='card'><h2>Claude verbinden</h2><ol><li><b>Einstellungen &gt; Geräte &amp; Dienste</b>: Unter „Entdeckt“ "
+                 "erscheint Model Context Protocol. Hinzufügen und bestätigen.</li><li><b>Einstellungen &gt; System &gt; KI</b> bzw. beim "
+                 "Sprachassistenten: Moodle freigeben.</li><li>Fragen wie „Was gibt es Neues in Moodle?“ oder „Was muss ich bis Freitag "
+                 "abgeben?“</li></ol></div>")
     except MoodleError as e:
-        ok, lines = False, [str(e)]
-    body = "".join(f"<p>{html.escape(x)}</p>" for x in lines)
-    if not ok and moodle.url:
-        link = html.escape(f"{moodle.url}/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport={secrets.randbelow(10**6)}&urlscheme=moodlemobile")
-        body += (f"<details><summary>Anmeldung über eine andere Seite (SSO)?</summary><p>Öffne am PC <a href='{link}' target='_blank' rel='noreferrer'>diesen Link</a> "
-                 "und melde dich an. Der Browser will danach einen Link öffnen, der mit <code>moodlemobile://token=</code> beginnt. Kopiere ihn ganz in das Feld "
-                 "Token in der App-Konfiguration und starte die App neu. Der Link ist wie ein Passwort: nirgends sonst einfügen.</p></details>")
-    return ("<!DOCTYPE html><html lang='de'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>Moodle</title>"
-            "<style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:560px;margin:auto;padding:28px 18px}h1{font-size:28px}</style>"
-            f"<h1>{'✅ Moodle ist verbunden' if ok else '⚠️ Noch nicht verbunden'}</h1>{body}")
+        ok = False
+        link = html.escape(f"{moodle.url}/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport={secrets.randbelow(10**6)}"
+                           "&urlscheme=moodlemobile") if moodle.url else ""
+        sso = SSO_HELP.format(link=link) if link else ""
+        body = (f"<div class='card'><h2 class='warn'>{html.escape(str(e))}</h2>{help_for(str(e), sso)}</div>")
+        if sso and "Passwort falsch" not in str(e) and "Token" not in str(e):
+            body += f"<div class='card'><details><summary>Anmeldung über eine andere Seite (SSO)?</summary>{sso}</details></div>"
+    head = "<span class='ok'>✅ Moodle ist verbunden</span>" if ok else "<span class='warn'>⚠️ Noch nicht verbunden</span>"
+    foot = (f"<p class='mute'>Moodle für Claude {html.escape(VERSION)} · liest nur, gibt nichts ab, markiert nichts als gelesen. "
+            "Seite neu laden, um erneut zu prüfen.</p>")
+    return ("<!DOCTYPE html><html lang='de'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>Moodle für Claude</title><style>{CSS}</style></head><body><main><h1>{head}</h1>{body}{foot}</main></body></html>")
 
 
 async def web(scope, receive, send):
     """Statusseite, nur über Home Assistant (Ingress) erreichbar."""
     if scope["type"] != "http":
         return
+    if scope.get("path") == "/health":  # für Docker und den Watchdog von Home Assistant, ohne Abfrage bei Moodle
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+        return
     ok = (scope.get("client") or ("",))[0] == INGRESS
     body = (await page()).encode() if ok else b""
-    await send({"type": "http.response.start", "status": 200 if ok else 403, "headers": [(b"content-type", b"text/html; charset=utf-8")]})
+    await send({"type": "http.response.start", "status": 200 if ok else 403, "headers": [
+        (b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"no-referrer"), (b"content-security-policy", b"default-src 'none'; style-src 'unsafe-inline'")]})
     await send({"type": "http.response.body", "body": body})
 
 
