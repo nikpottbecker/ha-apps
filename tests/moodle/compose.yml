@@ -1,0 +1,24 @@
+# Echtes Test-Moodle mit erfundenen Daten. Start: siehe README.md in diesem Ordner.
+services:
+  db:
+    image: bitnamilegacy/mariadb:11.4
+    environment:
+      ALLOW_EMPTY_PASSWORD: "yes"
+      MARIADB_USER: bn_moodle
+      MARIADB_DATABASE: bitnami_moodle
+      MARIADB_CHARACTER_SET: utf8mb4
+      MARIADB_COLLATE: utf8mb4_unicode_ci
+  moodle:
+    image: bitnamilegacy/moodle:${MOODLE_VERSION:-4.5}
+    depends_on: [db]
+    ports: ["8045:8080"]
+    volumes: ["./:/tmp/m:ro"]
+    environment:
+      MOODLE_DATABASE_HOST: db
+      MOODLE_DATABASE_USER: bn_moodle
+      MOODLE_DATABASE_NAME: bitnami_moodle
+      ALLOW_EMPTY_PASSWORD: "yes"
+      MOODLE_USERNAME: admin
+      MOODLE_PASSWORD: Admin-Test-123
+      MOODLE_SITE_NAME: Testmoodle
+      MOODLE_HOST: localhost:8045

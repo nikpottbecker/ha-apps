@@ -1,7 +1,7 @@
 configuration:
   moodle_url:
     name: Moodle-Adresse
-    description: Zum Beispiel https://123456.logineonrw-lms.de
+    description: Zum Beispiel https://123456.logineonrw-lms.de (wie im Browser, ohne /login oder /my)
   benutzername:
     name: Benutzername
     description: Dein Moodle-Benutzername
